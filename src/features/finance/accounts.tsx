@@ -1,8 +1,9 @@
+import { Button } from "@/components/ui/button";
 import { Clock3, ShieldCheck, Wallet } from "lucide-react";
 import { useFinance } from "./context";
 import { useFinanceDialogs } from "./controller";
 import { euro, totals } from "./model";
-import { AccountCard, PageHeading, SectionHeading } from "./shared";
+import { AccountCard, PageHeading, SectionHeading, ReserveTransferList } from "./shared";
 export function Accounts() {
   const { state } = useFinance();
   const t = totals(state);
@@ -13,12 +14,16 @@ export function Accounts() {
         title="I tuoi conti"
         subtitle="Dove si trova il denaro. Ruolo e accessibilità restano distinti."
         onAdd={() => dialogs.openMovement()}
-      />
+      >
+        <Button variant="outline" onClick={() => dialogs.openReserveTransfer()}>
+          Preleva dalla riserva
+        </Button>
+      </PageHeading>
       <div className="big-stat-row">
         <div>
           <span className="eyebrow">
             <Wallet size={13} />
-            Totale saldi
+            Nei conti e in viaggio
           </span>
           <strong className="amount">{euro(t.assets)}</strong>
         </div>
@@ -37,7 +42,8 @@ export function Accounts() {
           <strong className="amount">{euro(t.immediate)}</strong>
         </div>
       </div>
-      <SectionHeading title="Capitale operativo" count={euro(t.operating)} />
+      <ReserveTransferList />
+      <SectionHeading title="Conti per le spese" count={euro(t.operating)} />
       <div className="accounts-grid">
         {state.accounts
           .filter((a) => a.role === "operativo")
@@ -45,7 +51,7 @@ export function Accounts() {
             <AccountCard key={a.id} account={a} onClick={() => dialogs.openAccount(a.id)} />
           ))}
       </div>
-      <SectionHeading title="Capitale in riserva" count={euro(t.reserve)} />
+      <SectionHeading title="Risparmi tenuti da parte" count={euro(t.reserve)} />
       <div className="accounts-grid">
         {state.accounts
           .filter((a) => a.role === "riserva")

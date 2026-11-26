@@ -25,14 +25,14 @@ export function Funds() {
         <div>
           <span className="eyebrow">
             <Wallet size={13} />
-            Dagli operativi
+            Dai conti per le spese
           </span>
           <strong className="amount">{euro(t.fundsOperating)}</strong>
         </div>
         <div>
           <span className="eyebrow">
             <ShieldCheck size={13} />
-            Dalla riserva
+            Dai risparmi
           </span>
           <strong className="amount">{euro(t.fundsReserve)}</strong>
         </div>
@@ -51,8 +51,8 @@ export function Funds() {
                   <h3>{fund.name}</h3>
                   <span className="text-[10px] text-muted-foreground">
                     {fund.role === "operativo"
-                      ? "Coperto dagli operativi"
-                      : "Coperto dalla riserva"}
+                      ? "Coperto dai conti per le spese"
+                      : "Coperto dai risparmi"}
                   </span>
                 </div>
               </div>

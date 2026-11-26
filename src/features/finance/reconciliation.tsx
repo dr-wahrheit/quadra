@@ -90,12 +90,12 @@ export function Reconciliation({ initialAccount = "satispay" }: { initialAccount
                 readOnly
               />
               <span className="form-help">
-                Saldo corrente al 25 novembre 2026, data dello spazio demo.
+                Saldo corrente al 26 novembre 2026, data dello spazio demo.
               </span>
             </div>
             <div className="compare-grid">
               <div>
-                <span className="eyebrow">Saldo registrato in Saldo</span>
+                <span className="eyebrow">Saldo registrato in Quadra</span>
                 <strong className="amount">{euro(account.balance, 2)}</strong>
               </div>
               <div>

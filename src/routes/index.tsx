@@ -3,13 +3,13 @@ import { Overview } from "@/features/finance/overview";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Saldo · Il tuo denaro, oggi" },
+      { title: "Quadra · Il tuo denaro, oggi" },
       {
         name: "description",
         content:
           "Denaro libero, patrimonio netto, fondi e prossime rate nella tua panoramica personale.",
       },
-      { property: "og:title", content: "Saldo · Il tuo denaro, oggi" },
+      { property: "og:title", content: "Quadra · Il tuo denaro, oggi" },
       {
         property: "og:description",
         content: "Una visione chiara dei tuoi conti, del denaro già destinato e degli impegni.",

@@ -35,18 +35,20 @@ export function FinanceShell({ children }: { children: ReactNode }) {
   const pageName =
     pathname === "/verifica"
       ? "Verifica saldi"
-      : (navigation.find((n) => n.to === pathname)?.name ?? "Panoramica");
+      : (navigation.find(
+          (n) => n.to === pathname || (n.to === "/conti" && pathname.startsWith("/conti/")),
+        )?.name ?? "Panoramica");
   return (
     <div className="app-layout">
       <aside className="sidebar">
-        <Link to="/" aria-label="Saldo, panoramica">
+        <Link to="/" aria-label="Quadra, panoramica">
           <Brand />
         </Link>
         <p className="brand-subtitle">Il tuo denaro, con chiarezza.</p>
         <nav className="nav-list" aria-label="Navigazione principale">
           {navigation.map((item) => (
             <Button key={item.to} variant="nav" asChild>
-              <Link to={item.to} activeOptions={{ exact: true }}>
+              <Link to={item.to} activeOptions={{ exact: item.to !== "/conti" }}>
                 <item.icon />
                 {item.name}
               </Link>
@@ -70,9 +72,9 @@ export function FinanceShell({ children }: { children: ReactNode }) {
             Nessuna operazione bancaria reale.
           </div>
           <div className="profile">
-            <span className="avatar">SV</span>
+            <span className="avatar">Q</span>
             <div>
-              <strong>Stefano</strong>
+              <strong>Il mio spazio</strong>
               <div className="text-[10px] text-muted-foreground mt-0.5">Spazio personale</div>
             </div>
             <Button
@@ -95,12 +97,12 @@ export function FinanceShell({ children }: { children: ReactNode }) {
             <ArrowRight size={11} />
             <span className="text-foreground">{pageName}</span>
           </div>
-          <Link to="/" aria-label="Saldo, panoramica">
+          <Link to="/" aria-label="Quadra, panoramica">
             <Brand mobile />
           </Link>
           <div className="topbar-right">
             <span className="topbar-date text-[11px] text-muted-foreground">
-              Mercoledì, 25 novembre 2026
+              Giovedì, 26 novembre 2026
             </span>
             <span className="demo-badge">DEMO</span>
             <Button
@@ -120,7 +122,7 @@ export function FinanceShell({ children }: { children: ReactNode }) {
       <nav className="mobile-nav" aria-label="Navigazione mobile">
         {navigation.map((item) => (
           <Button variant="nav" asChild key={item.to}>
-            <Link to={item.to} activeOptions={{ exact: true }}>
+            <Link to={item.to} activeOptions={{ exact: item.to !== "/conti" }}>
               <item.icon />
               {item.name}
             </Link>
@@ -131,7 +133,7 @@ export function FinanceShell({ children }: { children: ReactNode }) {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Il tuo spazio demo</DialogTitle>
-            <DialogDescription>Dati dimostrativi al 25 novembre 2026.</DialogDescription>
+            <DialogDescription>Dati dimostrativi al 26 novembre 2026.</DialogDescription>
           </DialogHeader>
           <div className="consequence">
             <strong>

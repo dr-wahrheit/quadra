@@ -1,32 +1,89 @@
 import { Link } from "@tanstack/react-router";
-import {
-  ArrowRight,
-  ArrowUpRight,
-  CheckCheck,
-  CircleHelp,
-  Clock3,
-  ShieldCheck,
-  Wallet,
-} from "lucide-react";
+import { ArrowRight, ArrowUpRight, CircleHelp, Clock3, ShieldCheck, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useFinance } from "./context";
 import { useFinanceDialogs } from "./controller";
-import { euro, totals } from "./model";
-import { AccountCard, PageHeading, SectionHeading, FundRow, TransactionRow } from "./shared";
+import {
+  euro,
+  totals,
+  recurringOccurrences,
+  forecastEnd,
+  DEMO_DATE,
+  shortDate,
+  type Account,
+} from "./model";
+import {
+  AccountName,
+  PageHeading,
+  SectionHeading,
+  FundRow,
+  TransactionRow,
+  ReserveTransferList,
+} from "./shared";
 export function Overview() {
   const { state } = useFinance();
   const t = totals(state);
   const dialogs = useFinanceDialogs();
   const unverified = state.accounts.filter((a) => !a.verified);
-  const remaining = state.installments.find((i) => !i.paid);
-  const freeWidth = Math.max(0, (t.free / t.operating) * 100);
-  const fundWidth = (t.fundsOperating / t.operating) * 100;
-  const debtWidth = (t.uncovered / t.operating) * 100;
+  const recurring = recurringOccurrences(state);
+  const upcoming = [
+    ...recurring.map((rule) => ({
+      id: `${rule.id}:${rule.occurrenceDate}`,
+      date: rule.occurrenceDate,
+      name: rule.description,
+      accountId: rule.accountId,
+      amount: rule.amount,
+      tag: rule.uncovered > 0 ? `${euro(rule.uncovered, 2)} già accantonati` : "Già nel fondo",
+      onClick: () =>
+        dialogs.openMovement({
+          accountId: rule.accountId,
+          fundId: rule.fundId ?? "",
+          initialAmount: String(rule.amount).replace(".", ","),
+          initialDescription: rule.description,
+          recurringId: rule.id,
+          occurrenceDate: rule.occurrenceDate,
+        }),
+    })),
+    ...state.installments
+      .filter((i) => !i.paid)
+      .map((i) => ({
+        id: i.id,
+        date: i.date,
+        name: `Klarna · rata ${state.installments.indexOf(i) + 1} di 3`,
+        accountId: "n26",
+        amount: i.amount,
+        tag: "Già nel debito",
+        onClick: dialogs.openInstallments,
+      })),
+  ].sort((a, b) => a.date.localeCompare(b.date));
+  const buckets = [
+    { label: "Libero", value: t.free, color: "var(--lime)", className: "bar-free" },
+    {
+      label: "Nei fondi",
+      value: t.fundsOperating,
+      color: "var(--hero-muted)",
+      className: "bar-funds",
+    },
+    {
+      label: "Rate residue",
+      value: t.uncovered,
+      color: "var(--hero-foreground)",
+      className: "bar-debt",
+    },
+    {
+      label: "Ricorrenze",
+      value: t.recurringUncovered,
+      color: "var(--recurring-color)",
+      className: "bar-recurring",
+    },
+  ];
+  const base = Math.max(1, ...[t.operating, t.fundsOperating + t.uncovered + t.recurringUncovered]);
+  let position = 0;
   return (
     <>
       <PageHeading
         title="Il tuo denaro, oggi."
-        subtitle="Tutto al suo posto. Sai cosa puoi usare e cosa hai già destinato."
+        subtitle="Già considerati fondi, rate e ricorrenze."
         onAdd={() => dialogs.openMovement()}
       />
       <section className="summary-grid" aria-label="Situazione finanziaria">
@@ -35,16 +92,22 @@ export function Overview() {
             <div>
               <div className="free-label">
                 Libero per le spese
-                <CircleHelp
-                  size={13}
-                  aria-label="Capitale operativo meno fondi operativi e rate non coperte"
-                />
+                {unverified.length > 0 && (
+                  <Link
+                    className="budget-trust"
+                    to="/verifica"
+                    search={{ conto: unverified[0]?.id ?? "mps" }}
+                  >
+                    {unverified.length}{" "}
+                    {unverified.length === 1 ? "saldo da verificare" : "saldi da verificare"}
+                  </Link>
+                )}
               </div>
               <div className="free-amount amount" data-testid="free-amount">
                 {euro(t.free, 2)}
               </div>
               <p className="free-caption">
-                Al netto dei fondi e delle rate. La riserva resta da parte.
+                Fondi, rate e ricorrenze dei prossimi 30 giorni già considerati.
               </p>
             </div>
             <div className="summary-icon">
@@ -55,48 +118,57 @@ export function Overview() {
             className="allocation-bar"
             viewBox="0 0 100 7"
             preserveAspectRatio="none"
-            aria-label="Ripartizione del capitale operativo"
+            aria-label="Ripartizione del denaro per le spese"
             role="img"
           >
-            <rect x="0" width={Math.max(0, freeWidth - 1)} height="7" rx="1" fill="var(--lime)" />
-            <rect
-              x={freeWidth}
-              width={Math.max(0, fundWidth - 1)}
-              height="7"
-              rx="1"
-              fill="var(--hero-muted)"
-            />
-            <rect
-              x={freeWidth + fundWidth}
-              width={debtWidth}
-              height="7"
-              rx="1"
-              fill="var(--hero-foreground)"
-            />
+            {buckets.map((bucket) => {
+              const x = position;
+              const width = (Math.max(0, bucket.value) / base) * 100;
+              position += width;
+              return (
+                <rect
+                  key={bucket.label}
+                  x={x}
+                  width={Math.max(0, width - 0.6)}
+                  height="7"
+                  rx="1"
+                  fill={bucket.color}
+                />
+              );
+            })}
           </svg>
           <div className="summary-breakdown">
-            <div>
-              <span>
-                <i className="legend-dot bar-free" />
-                Libero
-              </span>
-              <strong>{euro(t.free)}</strong>
-            </div>
-            <div>
-              <span>
-                <i className="legend-dot bar-funds" />
-                Nei fondi operativi
-              </span>
-              <strong>{euro(t.fundsOperating)}</strong>
-            </div>
-            <div>
-              <span>
-                <i className="legend-dot bar-debt" />
-                Rate da coprire
-              </span>
-              <strong>{euro(t.uncovered)}</strong>
-            </div>
+            {buckets
+              .filter((bucket) => bucket.className !== "bar-free")
+              .map((bucket) => (
+                <div key={bucket.label}>
+                  <span>
+                    <i className={`legend-dot ${bucket.className}`} />
+                    {bucket.label}
+                  </span>
+                  <strong>{euro(bucket.value, bucket.value % 1 ? 2 : 0)}</strong>
+                </div>
+              ))}
           </div>
+          <details className="budget-explanation">
+            <summary>Come si calcola</summary>
+            <p>
+              {euro(t.operating, 2)} sui conti per le spese − {euro(t.fundsOperating, 2)} nei fondi
+              − {euro(t.uncovered, 2)} di rate − {euro(t.recurringUncovered, 2)} di ricorrenze non
+              già coperte.
+            </p>
+            <p>
+              I fondi sono quote degli stessi soldi, non altri conti. I risparmi tenuti da parte
+              restano fuori dal budget.
+            </p>
+            <p>
+              Ricorrenze dal {shortDate(DEMO_DATE)} al {shortDate(forecastEnd())}, inclusi. Le
+              previsioni non sono movimenti: registrale solo quando pagate.
+            </p>
+          </details>
+          {t.free < 0 && (
+            <p role="status">Gli impegni superano il denaro per le spese di {euro(-t.free, 2)}.</p>
+          )}
         </div>
         <div className="wealth-summary">
           <div className="eyebrow">
@@ -107,17 +179,22 @@ export function Overview() {
             {euro(t.netWorth, 2)}
           </div>
           <div className="metric-row">
-            <span>Conti operativi</span>
+            <span>Conti per le spese</span>
             <strong>{euro(t.operating, 2)}</strong>
           </div>
           <div className="metric-row">
-            <span>Capitale in riserva</span>
+            <span>Risparmi tenuti da parte</span>
             <strong>{euro(t.reserve, 2)}</strong>
           </div>
           <div className="metric-row total">
             <span>Debito residuo</span>
             <strong>−{euro(t.debt, 2)}</strong>
           </div>
+          {t.inTransit > 0 && (
+            <p className="form-help">
+              {euro(t.inTransit, 2)} in viaggio, già inclusi nei risparmi.
+            </p>
+          )}
         </div>
       </section>
       <div className="accessibility-strip">
@@ -127,107 +204,98 @@ export function Overview() {
         </span>
         <span>
           <Clock3 size={13} />
-          Con attesa o vincoli <strong>{euro(t.assets - t.immediate)}</strong>
+          Con attesa o in viaggio <strong>{euro(t.assets - t.immediate)}</strong>
         </span>
-        <span className="strip-caption">
-          Accessibilità del denaro, non disponibilità per nuove spese.
-        </span>
+        <span className="strip-caption">Saldi lordi, prima degli impegni.</span>
       </div>
-      <SectionHeading title="I tuoi conti" count="Operativi" to="/conti" link="Tutti i conti" />
-      <div className="accounts-grid">
-        {state.accounts
-          .filter((a) => a.role === "operativo")
-          .map((a) => (
-            <AccountCard account={a} onClick={() => dialogs.openAccount(a.id)} key={a.id} />
-          ))}
+      <div className="priority-grid">
+        <section aria-label="Prossime scadenze">
+          <SectionHeading title="In arrivo" onClick={dialogs.openInstallments} link="Piano rate" />
+          <div className="due-list">
+            {upcoming.slice(0, 3).map((item) => (
+              <DueRow
+                key={item.id}
+                date={item.date}
+                name={item.name}
+                account={state.accounts.find((a) => a.id === item.accountId)!}
+                amount={item.amount}
+                tag={item.tag}
+                onClick={item.onClick}
+              />
+            ))}
+          </div>
+          {upcoming.length > 3 && (
+            <details className="more-upcoming">
+              <summary>Altre {upcoming.length - 3} scadenze</summary>
+              {upcoming.slice(3).map((item) => (
+                <DueRow
+                  key={item.id}
+                  date={item.date}
+                  name={item.name}
+                  account={state.accounts.find((a) => a.id === item.accountId)!}
+                  amount={item.amount}
+                  tag={item.tag}
+                  onClick={item.onClick}
+                />
+              ))}
+            </details>
+          )}
+        </section>
+        {unverified.length > 0 && (
+          <aside className="verify-banner">
+            <CircleHelp size={18} />
+            <p>
+              {unverified.length === 1
+                ? `${unverified[0]?.name}: saldo da verificare.`
+                : `${unverified.length} conti da verificare.`}
+              <span>Il libero si basa sui saldi registrati. Confrontali con i conti reali.</span>
+            </p>
+            <Button asChild variant="subtle">
+              <Link to="/verifica" search={{ conto: unverified[0]?.id ?? "mps" }}>
+                Verifica
+                <ArrowRight size={12} />
+              </Link>
+            </Button>
+          </aside>
+        )}
       </div>
-      <div className="lower-grid">
+      <ReserveTransferList />
+      <div className="lower-grid compact-overview">
+        <section>
+          <SectionHeading title="Conti per le spese" to="/conti" link="Tutti i conti" />
+          <div className="compact-account-list">
+            {state.accounts
+              .filter((a) => a.role === "operativo")
+              .map((a) => (
+                <button
+                  key={a.id}
+                  className="compact-account"
+                  onClick={() => dialogs.openAccount(a.id)}
+                >
+                  <AccountName account={a} />
+                  <strong className="amount">{euro(a.balance, 2)}</strong>
+                  <ArrowRight size={13} />
+                </button>
+              ))}
+          </div>
+        </section>
         <section>
           <SectionHeading
-            title="Denaro già destinato"
+            title="Denaro nei fondi"
             count={euro(t.fundsOperating + t.fundsReserve)}
             to="/fondi"
             link="Tutti i fondi"
           />
           <div className="funds-list">
-            {state.funds.slice(0, 3).map((f) => (
-              <FundRow fund={f} onClick={() => dialogs.openFund(f.id)} key={f.id} />
+            {state.funds.slice(0, 2).map((f) => (
+              <FundRow key={f.id} fund={f} onClick={() => dialogs.openFund(f.id)} />
             ))}
           </div>
-          <div className="text-[10px] text-muted-foreground mt-3 flex gap-1.5 items-center">
-            <ShieldCheck size={12} />
-            {euro(t.fundsReserve)} dei fondi sono coperti dalla riserva.
-          </div>
-        </section>
-        <section>
-          <SectionHeading title="In arrivo" onClick={dialogs.openInstallments} link="Piano rate" />
-          <div className="due-list">
-            <DueRow
-              day="27"
-              month="NOV"
-              name="Bolletta gas"
-              account="MPS"
-              amount={39}
-              tag="Fondo gas"
-              covered
-              onClick={() =>
-                dialogs.openMovement({
-                  fundId: "gas",
-                  accountId: "mps",
-                  initialAmount: "39",
-                  initialDescription: "Bolletta gas",
-                })
-              }
-            />
-            {remaining && (
-              <DueRow
-                day={remaining.date.slice(8)}
-                month={remaining.date.includes("2027") ? "GEN" : "DIC"}
-                name={`Klarna · rata ${state.installments.indexOf(remaining) + 1} di 3`}
-                account="N26"
-                amount={100}
-                tag="Già nel debito"
-                onClick={dialogs.openInstallments}
-              />
-            )}
-            <DueRow
-              day="05"
-              month="DIC"
-              name="Streaming"
-              account="N26"
-              amount={12.99}
-              tag="Previsione extra"
-              onClick={() =>
-                dialogs.openMovement({
-                  accountId: "n26",
-                  initialAmount: "12,99",
-                  initialDescription: "Streaming",
-                })
-              }
-            />
-          </div>
-          <p className="text-[9px] text-muted-foreground mt-3 leading-relaxed">
-            Streaming non è ancora coperto né sottratto dal libero. Le scadenze non sono movimenti.
+          <p className="form-help">
+            {euro(t.fundsReserve)} dei fondi sono già coperti dai risparmi tenuti da parte.
           </p>
         </section>
       </div>
-      {unverified.length > 0 && (
-        <div className="verify-banner">
-          <CircleHelp size={18} />
-          <p>
-            {unverified.length === 1
-              ? `${unverified[0]?.name}: saldo da verificare.`
-              : `${unverified.length} conti hanno un saldo da verificare.`}
-            <span>L’ultimo saldo registrato potrebbe non coincidere con quello reale.</span>
-          </p>
-          <Button asChild variant="subtle">
-            <Link to="/verifica" search={{ conto: unverified[0]?.id ?? "mps" }}>
-              Verifica
-              <ArrowRight size={12} />
-            </Link>
-          </Button>
-        </div>
-      )}
       <SectionHeading title="Ultimi movimenti" to="/movimenti" link="Tutti i movimenti" />
       <div className="transaction-list">
         {state.transactions.slice(0, 3).map((tr) => (
@@ -239,53 +307,48 @@ export function Overview() {
   );
 }
 function DueRow({
-  day,
-  month,
+  date,
   name,
   account,
   amount,
   tag,
-  covered = false,
   onClick,
 }: {
-  day: string;
-  month: string;
+  date: string;
   name: string;
-  account: string;
+  account: Account;
   amount: number;
   tag: string;
-  covered?: boolean;
   onClick: () => void;
 }) {
   return (
     <div className="due-row">
       <div className="date-square">
-        <b>{day}</b>
-        <span>{month}</span>
+        <b>{date.slice(8)}</b>
+        <span>
+          {new Intl.DateTimeFormat("it-IT", { month: "short" })
+            .format(new Date(`${date}T12:00:00`))
+            .toUpperCase()}
+        </span>
       </div>
       <div className="due-info">
         <strong>{name}</strong>
         <p>
-          <span className={`account-dot account-${account.toLowerCase()}`} />
-          {account}
+          <AccountName account={account} />
         </p>
       </div>
       <div className="due-amount">
         <strong className="amount">{euro(amount, amount % 1 ? 2 : 0)}</strong>
-        <span className={`small-tag ${covered ? "covered" : ""}`}>
-          {covered && <CheckCheck size={9} />}
-          {tag}
-        </span>
+        <span className="small-tag covered">{tag}</span>
       </div>
       <Button
         variant="ghost"
         size="icon"
-        className="h-6 w-6"
+        className="h-8 w-8"
         aria-label={`Apri ${name}`}
-        title={`Apri ${name}`}
         onClick={onClick}
       >
-        <ArrowRight size={12} />
+        <ArrowRight size={14} />
       </Button>
     </div>
   );

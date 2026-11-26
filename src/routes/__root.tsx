@@ -84,12 +84,12 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Saldo · Il tuo denaro, con chiarezza" },
+      { title: "Quadra · Il tuo denaro, con chiarezza" },
       {
         name: "description",
         content: "La tua tesoreria personale: conti, fondi, impegni e saldi verificati.",
       },
-      { property: "og:title", content: "Saldo · Tesoreria personale" },
+      { property: "og:title", content: "Quadra · Tesoreria personale" },
       {
         property: "og:description",
         content: "Controlla il denaro libero, le riserve e gli impegni senza doppi conteggi.",

@@ -5,13 +5,13 @@ export const Route = createFileRoute("/verifica")({
     typeof search["conto"] === "string" ? { conto: search["conto"] } : {},
   head: () => ({
     meta: [
-      { title: "Saldo · Verifica i saldi" },
+      { title: "Quadra · Verifica i saldi" },
       {
         name: "description",
         content:
           "Confronta saldo registrato e osservato. Verifiche e rettifiche motivate restano nello storico.",
       },
-      { property: "og:title", content: "Saldo · Verifica i saldi" },
+      { property: "og:title", content: "Quadra · Verifica i saldi" },
       {
         property: "og:description",
         content: "Riconcilia qualsiasi conto senza modificare silenziosamente il saldo.",

@@ -22,6 +22,8 @@ import {
 import { useFinance } from "./context";
 import {
   addMovement,
+  requestReserveTransfer,
+  recurringOccurrences,
   allocate,
   DEMO_DATE,
   euro,
@@ -33,7 +35,7 @@ import {
   type Fund,
   type MovementInput,
 } from "./model";
-import { AccountMark, Empty, TransactionRow } from "./shared";
+import { AccountMark, Empty } from "./shared";
 export function MovementDialog({
   open,
   onClose,
@@ -42,6 +44,8 @@ export function MovementDialog({
   kind = "uscita",
   initialAmount = "",
   initialDescription = "",
+  recurringId,
+  occurrenceDate,
 }: {
   open: boolean;
   onClose: () => void;
@@ -50,9 +54,18 @@ export function MovementDialog({
   kind?: MovementInput["kind"];
   initialAmount?: string;
   initialDescription?: string;
+  recurringId?: string;
+  occurrenceDate?: string;
 }) {
   const { state, update } = useFinance();
   const [mode, setMode] = useState(kind);
+  const [occurrenceKey, setOccurrenceKey] = useState(
+    recurringId && occurrenceDate ? `${recurringId}:${occurrenceDate}` : "",
+  );
+  const occurrences = recurringOccurrences(state);
+  const selectedOccurrence = occurrences.find(
+    (r) => `${r.id}:${r.occurrenceDate}` === occurrenceKey,
+  );
   const [account, setAccount] = useState(accountId);
   const [destination, setDestination] = useState("n26");
   const [fund, setFund] = useState(fundId);
@@ -65,25 +78,31 @@ export function MovementDialog({
   const value = Number(amount.replace(",", "."));
   const balance = fund ? fundBalance(state, fund) : 0;
   const insufficient = mode === "uscita" && fund && value > balance;
-  const effect =
-    selectedAccount?.role === "riserva" || mode === "trasferimento" || (mode === "uscita" && fund)
-      ? 0
-      : mode === "entrata"
-        ? value
-        : -value;
+  const movementInput: MovementInput = {
+    kind: mode,
+    accountId: account,
+    destinationId: destination,
+    fundId: fund,
+    amount: value,
+    description: description || "Anteprima",
+    date,
+    category,
+    recurringId: mode === "uscita" ? selectedOccurrence?.id : undefined,
+    occurrenceDate: mode === "uscita" ? selectedOccurrence?.occurrenceDate : undefined,
+  };
+  let projectedFree: number | null = null;
+  let previewError = "";
+  if (Number.isFinite(value) && value > 0) {
+    try {
+      projectedFree = totals(addMovement(state, movementInput, "preview")).free;
+    } catch (e) {
+      previewError = e instanceof Error ? e.message : "Controlla i dati.";
+    }
+  }
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     try {
-      const next = addMovement(state, {
-        kind: mode,
-        accountId: account,
-        destinationId: destination,
-        fundId: fund,
-        amount: value,
-        description,
-        date,
-        category,
-      });
+      const next = addMovement(state, { ...movementInput, description });
       if (
         update(
           () => next,
@@ -125,6 +144,7 @@ export function MovementDialog({
                   setMode(item.kind);
                   setError("");
                   setFund("");
+                  setOccurrenceKey("");
                 }}
                 key={item.kind}
               >
@@ -171,6 +191,7 @@ export function MovementDialog({
                 value={account}
                 onChange={(e) => {
                   setAccount(e.target.value);
+                  setOccurrenceKey("");
                   setFund("");
                   setError("");
                 }}
@@ -215,6 +236,40 @@ export function MovementDialog({
               </div>
             )}
           </div>
+          {mode === "uscita" && occurrences.length > 0 && (
+            <div className="field">
+              <label htmlFor="movement-occurrence">Scadenza collegata (facoltativa)</label>
+              <select
+                id="movement-occurrence"
+                className="form-select"
+                value={occurrenceKey}
+                onChange={(e) => {
+                  setOccurrenceKey(e.target.value);
+                  setError("");
+                  const occurrence = occurrences.find(
+                    (r) => `${r.id}:${r.occurrenceDate}` === e.target.value,
+                  );
+                  if (occurrence) {
+                    setAccount(occurrence.accountId);
+                    setFund(occurrence.fundId ?? "");
+                    setAmount(String(occurrence.amount).replace(".", ","));
+                    setDescription(occurrence.description);
+                  }
+                }}
+              >
+                <option value="">Nessuna · spesa non prevista</option>
+                {occurrences.map((r) => (
+                  <option key={`${r.id}:${r.occurrenceDate}`} value={`${r.id}:${r.occurrenceDate}`}>
+                    {r.description} · {shortDate(r.occurrenceDate)}
+                  </option>
+                ))}
+              </select>
+              <p className="form-help">
+                Collega una spesa già prevista per sostituire il suo accantonamento con il pagamento
+                reale.
+              </p>
+            </div>
+          )}
           {mode === "uscita" && (
             <div className="field">
               <label htmlFor="movement-fund">Usa un fondo</label>
@@ -262,13 +317,26 @@ export function MovementDialog({
               non una richiesta di svincolo.
             </p>
           )}
+          {selectedOccurrence && mode === "uscita" && (
+            <p className="form-help">
+              Questa spesa chiude la scadenza prevista del{" "}
+              {shortDate(selectedOccurrence.occurrenceDate)}. Il suo accantonamento viene sostituito
+              dal pagamento reale, senza doppie sottrazioni.
+            </p>
+          )}
+          {previewError && !insufficient && (
+            <div className="form-error" role="alert">
+              {previewError}
+            </div>
+          )}
           {insufficient ? (
             <div className="form-error" role="alert">
               Fondo insufficiente: mancano {euro(value - balance, 2)}. Riduci l’importo o scegli
               «Senza fondo».
             </div>
           ) : (
-            value > 0 && (
+            value > 0 &&
+            projectedFree !== null && (
               <div className="consequence">
                 <strong>
                   {mode === "trasferimento"
@@ -286,7 +354,7 @@ export function MovementDialog({
                   </>
                 ) : null}
                 Libero per le spese: {euro(totals(state).free, 2)} →{" "}
-                {euro(totals(state).free + effect, 2)}
+                {euro(projectedFree ?? totals(state).free, 2)}
                 {mode === "trasferimento" && (
                   <>
                     <br />
@@ -301,7 +369,7 @@ export function MovementDialog({
               {error}
             </div>
           )}
-          <Button className="action-full" type="submit" disabled={!!insufficient}>
+          <Button className="action-full" type="submit" disabled={!!insufficient || !!previewError}>
             <Check size={16} />
             {mode === "trasferimento" ? "Registra trasferimento" : "Registra movimento"}
           </Button>
@@ -443,35 +511,39 @@ export function FundDialog({ fund, onClose }: { fund: Fund | null; onClose: () =
 export function AccountDialog({
   account,
   onClose,
-  onMovement,
 }: {
   account: Account | null;
   onClose: () => void;
-  onMovement: (id: string, kind: MovementInput["kind"]) => void;
 }) {
   const { state, update } = useFinance();
-  const [edit, setEdit] = useState(false);
   const [access, setAccess] = useState(account?.access ?? "immediata");
   const [role, setRole] = useState(account?.role ?? "operativo");
   const [error, setError] = useState("");
   if (!account) return null;
-  const transactions = state.transactions.filter(
-    (t) => t.accountId === account.id || t.destinationId === account.id,
-  );
   const save = () => {
+    if (
+      role !== account.role &&
+      state.reserveTransfers.some(
+        (t) =>
+          (t.accountId === account.id || t.destinationId === account.id) &&
+          (t.status === "requested" || t.status === "in_transit"),
+      )
+    ) {
+      setError("Completa o annulla il prelievo in corso prima di cambiare il ruolo del conto.");
+      return;
+    }
     const next = {
       ...state,
       accounts: state.accounts.map((a) => (a.id === account.id ? { ...a, access, role } : a)),
     };
     const t = totals(next);
-    if (t.operating < t.fundsOperating + t.uncovered || t.reserve < t.fundsReserve) {
+    if (t.free < 0 || t.reserveFree < 0) {
       setError(
         "Questo cambio di ruolo lascerebbe fondi o rate senza copertura. Rivedi prima gli impegni.",
       );
       return;
     }
     update(() => next, "Configurazione del conto aggiornata");
-    setEdit(false);
     onClose();
   };
   return (
@@ -500,7 +572,7 @@ export function AccountDialog({
           </span>
           <span className="small-tag">Accessibilità {account.access}</span>
         </div>
-        {edit ? (
+        {
           <div className="dialog-form">
             <div className="form-two">
               <div className="field">
@@ -536,41 +608,7 @@ export function AccountDialog({
             {error && <div className="form-error">{error}</div>}
             <Button onClick={save}>Salva configurazione</Button>
           </div>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => onMovement(account.id, "uscita")}>
-              <Plus />
-              Movimento
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => onMovement(account.id, "trasferimento")}
-            >
-              <ArrowLeftRight />
-              Trasferisci
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setEdit(true)}>
-              Configura
-            </Button>
-          </div>
-        )}
-        <div>
-          <div className="section-heading">
-            <h2>Movimenti del conto</h2>
-            <Button variant="subtle" asChild>
-              <Link to="/verifica" search={{ conto: account.id }} onClick={onClose}>
-                <CheckCheck size={13} />
-                Verifica saldo
-              </Link>
-            </Button>
-          </div>
-          {transactions.length ? (
-            transactions.slice(0, 5).map((t) => <TransactionRow key={t.id} transaction={t} />)
-          ) : (
-            <Empty message="Questo conto non ha ancora movimenti registrati." />
-          )}
-        </div>
+        }
       </DialogContent>
     </Dialog>
   );
@@ -650,6 +688,131 @@ export function InstallmentDialog({ open, onClose }: { open: boolean; onClose: (
             automaticamente un movimento.
           </p>
         )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function ReserveTransferDialog({
+  accountId,
+  onClose,
+}: {
+  accountId: string;
+  onClose: () => void;
+}) {
+  const { state, update } = useFinance();
+  const [source, setSource] = useState(
+    accountId || state.accounts.find((a) => a.role === "riserva")?.id || "",
+  );
+  const [destination, setDestination] = useState(
+    state.accounts.find((a) => a.role === "operativo")?.id || "",
+  );
+  const [amount, setAmount] = useState("");
+  const [error, setError] = useState("");
+  return (
+    <Dialog
+      open
+      onOpenChange={(v) => {
+        if (!v) onClose();
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Prelievo dalla riserva</DialogTitle>
+          <DialogDescription>
+            Annota una richiesta già fatta presso il conto. Quadra non avvia prelievi o bonifici.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="dialog-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            try {
+              const next = requestReserveTransfer(state, {
+                accountId: source,
+                destinationId: destination,
+                amount: Number(amount.replace(",", ".")),
+                expectedDate: String(new FormData(e.currentTarget).get("expectedDate") ?? ""),
+              });
+              if (update(() => next, "Richiesta di prelievo annotata")) onClose();
+            } catch (e) {
+              setError(e instanceof Error ? e.message : "Controlla i dati.");
+            }
+          }}
+        >
+          <div className="field">
+            <label htmlFor="reserve-source">Dal conto di riserva</label>
+            <select
+              id="reserve-source"
+              className="form-select"
+              value={source}
+              onChange={(e) => setSource(e.target.value)}
+            >
+              {state.accounts
+                .filter((a) => a.role === "riserva")
+                .map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} · {euro(a.balance, 2)}
+                  </option>
+                ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="reserve-destination">Al conto per le spese</label>
+            <select
+              id="reserve-destination"
+              className="form-select"
+              value={destination}
+              onChange={(e) => setDestination(e.target.value)}
+            >
+              {state.accounts
+                .filter((a) => a.role === "operativo")
+                .map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+            </select>
+          </div>
+          <div className="form-two">
+            <div className="field">
+              <label htmlFor="reserve-amount">Importo da prelevare (€)</label>
+              <input
+                id="reserve-amount"
+                className="form-input"
+                inputMode="decimal"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                placeholder="0,00"
+                required
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="reserve-expected">Arrivo previsto (facoltativo)</label>
+              <input
+                id="reserve-expected"
+                name="expectedDate"
+                className="form-input"
+                type="date"
+                min={DEMO_DATE}
+              />
+            </div>
+          </div>
+          <div className="consequence">
+            <strong>Non è ancora denaro per le spese.</strong>Il libero resta{" "}
+            {euro(totals(state).free, 2)} e il patrimonio non cambia. Sono prelevabili solo risparmi
+            non già destinati a fondi o altri prelievi. Confermerai separatamente l’uscita dal conto
+            e l’arrivo effettivo.
+          </div>
+          {error && (
+            <div className="form-error" role="alert">
+              {error}
+            </div>
+          )}
+          <Button className="action-full" type="submit">
+            Annota richiesta di prelievo
+          </Button>
+        </form>
       </DialogContent>
     </Dialog>
   );

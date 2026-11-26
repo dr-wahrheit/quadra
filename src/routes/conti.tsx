@@ -3,13 +3,13 @@ import { Accounts } from "@/features/finance/accounts";
 export const Route = createFileRoute("/conti")({
   head: () => ({
     meta: [
-      { title: "Saldo · I tuoi conti" },
+      { title: "Quadra · I tuoi conti" },
       {
         name: "description",
         content:
           "Saldi, capitale operativo e in riserva, accessibilità e verifiche dei tuoi conti.",
       },
-      { property: "og:title", content: "Saldo · I tuoi conti" },
+      { property: "og:title", content: "Quadra · I tuoi conti" },
       {
         property: "og:description",
         content: "Distingui dove si trova il denaro, il suo ruolo e quando puoi accedervi.",

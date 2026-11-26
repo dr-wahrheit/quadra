@@ -22,7 +22,15 @@ import {
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { useFinance } from "./context";
-import { euro, fundBalance, shortDate, type Account, type Fund, type Transaction } from "./model";
+import {
+  advanceReserveTransfer,
+  euro,
+  fundBalance,
+  shortDate,
+  type Account,
+  type Fund,
+  type Transaction,
+} from "./model";
 export const fundIcons: Record<string, LucideIcon> = {
   palmtree: Palmtree,
   car: Car,
@@ -39,7 +47,7 @@ export function Brand({ mobile = false }: { mobile?: boolean }) {
         <i />
         <i />
       </span>
-      saldo<span className="sr-only"> · La tua tesoreria personale</span>
+      Quadra<span className="sr-only"> · La tua tesoreria personale</span>
     </div>
   );
 }
@@ -133,7 +141,7 @@ export function AccountCard({ account, onClick }: { account: Account; onClick: (
         <Button
           variant="ghost"
           size="icon"
-          className="h-6 w-6"
+          className="account-card-open h-6 w-6"
           onClick={onClick}
           aria-label={`Apri conto ${account.name}`}
           title={`Apri ${account.name}`}
@@ -144,7 +152,7 @@ export function AccountCard({ account, onClick }: { account: Account; onClick: (
       <div className="account-balance amount">{euro(account.balance, 2)}</div>
       <div className="account-meta">
         {account.access === "immediata" ? <Wallet size={11} /> : <Landmark size={11} />}
-        {account.role === "operativo" ? "Operativo" : "Riserva"}
+        {account.role === "operativo" ? "Per le spese" : "Risparmi"}
         <span>·</span>
         {account.access === "immediata"
           ? "Immediato"
@@ -205,7 +213,7 @@ export function FundRow({ fund, onClick }: { fund: Fund; onClick: () => void }) 
         <FundProgress fund={fund} balance={balance} />
         <div className="fund-foot">
           <span>
-            {fund.role === "operativo" ? "Coperto dagli operativi" : "Coperto dalla riserva"}
+            {fund.role === "operativo" ? "Coperto dai conti per le spese" : "Coperto dai risparmi"}
           </span>
           <span>{euro(fund.contribution)} / mese</span>
         </div>
@@ -312,5 +320,97 @@ export function Help({ label }: { label: string }) {
     <span title={label}>
       <CircleHelp size={13} aria-label={label} />
     </span>
+  );
+}
+
+export function ReserveTransferList({ accountId }: { accountId?: string }) {
+  const { state, update } = useFinance();
+  const active = state.reserveTransfers.filter(
+    (t) =>
+      t.status !== "cancelled" &&
+      (!accountId || t.accountId === accountId || t.destinationId === accountId),
+  );
+  if (!active.length) return null;
+  return (
+    <section aria-label="Prelievi dalla riserva">
+      <SectionHeading title="Dalla riserva alle spese" />
+      <div className="reserve-transfers">
+        {active.map((transfer) => {
+          const source = state.accounts.find((a) => a.id === transfer.accountId)!;
+          const destination = state.accounts.find((a) => a.id === transfer.destinationId)!;
+          return (
+            <article className="reserve-transfer" key={transfer.id}>
+              <div className="transfer-heading">
+                <span className="small-tag">
+                  {transfer.status === "requested"
+                    ? "Richiesto"
+                    : transfer.status === "in_transit"
+                      ? "In viaggio"
+                      : "Arrivato"}
+                </span>
+                <strong className="amount">{euro(transfer.amount, 2)}</strong>
+              </div>
+              <p className="transfer-accounts">
+                <AccountName account={source} />
+                <ArrowRight size={12} />
+                <AccountName account={destination} />
+              </p>
+              <p className="form-help">
+                {transfer.status === "requested"
+                  ? "Saldo di partenza invariato. Il libero non aumenta."
+                  : transfer.status === "in_transit"
+                    ? "Uscito dal conto, ancora incluso nel patrimonio come riserva in viaggio. Il libero non aumenta."
+                    : "Accreditato nel conto per le spese. Il libero è aggiornato."}
+                {transfer.expectedDate &&
+                  transfer.status !== "received" &&
+                  ` Arrivo previsto: ${shortDate(transfer.expectedDate)}, da confermare.`}
+              </p>
+              <div className="transfer-actions">
+                {transfer.status === "requested" && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        update(
+                          (s) => advanceReserveTransfer(s, transfer.id, "cancel"),
+                          "Richiesta annullata nella demo",
+                        )
+                      }
+                    >
+                      Annulla richiesta
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        update(
+                          (s) => advanceReserveTransfer(s, transfer.id, "send"),
+                          "Uscita dal conto registrata",
+                        )
+                      }
+                    >
+                      Conferma uscita dal conto
+                    </Button>
+                  </>
+                )}
+                {transfer.status === "in_transit" && (
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      update(
+                        (s) => advanceReserveTransfer(s, transfer.id, "receive"),
+                        "Arrivo nel conto registrato",
+                      )
+                    }
+                  >
+                    Conferma arrivo effettivo
+                  </Button>
+                )}
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    </section>
   );
 }
