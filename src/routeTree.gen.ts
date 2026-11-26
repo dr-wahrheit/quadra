@@ -10,33 +10,73 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ContiRouteImport } from './routes/conti'
+import { Route as FondiRouteImport } from './routes/fondi'
+import { Route as MovimentiRouteImport } from './routes/movimenti'
+import { Route as VerificaRouteImport } from './routes/verifica'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ContiRoute = ContiRouteImport.update({
+  id: '/conti',
+  path: '/conti',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FondiRoute = FondiRouteImport.update({
+  id: '/fondi',
+  path: '/fondi',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MovimentiRoute = MovimentiRouteImport.update({
+  id: '/movimenti',
+  path: '/movimenti',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VerificaRoute = VerificaRouteImport.update({
+  id: '/verifica',
+  path: '/verifica',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/conti': typeof ContiRoute
+  '/fondi': typeof FondiRoute
+  '/movimenti': typeof MovimentiRoute
+  '/verifica': typeof VerificaRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/conti': typeof ContiRoute
+  '/fondi': typeof FondiRoute
+  '/movimenti': typeof MovimentiRoute
+  '/verifica': typeof VerificaRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/conti': typeof ContiRoute
+  '/fondi': typeof FondiRoute
+  '/movimenti': typeof MovimentiRoute
+  '/verifica': typeof VerificaRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/'
+  fullPaths: '/' | '/conti' | '/fondi' | '/movimenti' | '/verifica'
   fileRoutesByTo: FileRoutesByTo
-  to: '/'
-  id: '__root__' | '/'
+  to: '/' | '/conti' | '/fondi' | '/movimenti' | '/verifica'
+  id: '__root__' | '/' | '/conti' | '/fondi' | '/movimenti' | '/verifica'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ContiRoute: typeof ContiRoute
+  FondiRoute: typeof FondiRoute
+  MovimentiRoute: typeof MovimentiRoute
+  VerificaRoute: typeof VerificaRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -48,11 +88,43 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/conti': {
+      id: '/conti'
+      path: '/conti'
+      fullPath: '/conti'
+      preLoaderRoute: typeof ContiRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/fondi': {
+      id: '/fondi'
+      path: '/fondi'
+      fullPath: '/fondi'
+      preLoaderRoute: typeof FondiRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/movimenti': {
+      id: '/movimenti'
+      path: '/movimenti'
+      fullPath: '/movimenti'
+      preLoaderRoute: typeof MovimentiRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/verifica': {
+      id: '/verifica'
+      path: '/verifica'
+      fullPath: '/verifica'
+      preLoaderRoute: typeof VerificaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ContiRoute: ContiRoute,
+  FondiRoute: FondiRoute,
+  MovimentiRoute: MovimentiRoute,
+  VerificaRoute: VerificaRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

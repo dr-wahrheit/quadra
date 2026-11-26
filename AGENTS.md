@@ -28,3 +28,10 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Prototype architecture
+- Keep finance calculations and ledger transitions in the browser-safe finance model module and test concrete financial invariants; presentation must not duplicate the financial engine.
+- Share demo state through the root finance provider, with no persistent storage or bank calls; this proposal must remain safe to explore and resets on reload.
+- Use distinct TanStack content routes for the five areas and shared dialog workflows for quick actions; this keeps mobile navigation and direct page access consistent.
+- Treat recurring items as forecasts requiring manual confirmation and reserve-to-operating transit as undefined; neither may silently create a real movement.
+- Keep all visual roles and account/fund identities in the global semantic design tokens; data-driven SVG dimensions are the only variable visual geometry.
