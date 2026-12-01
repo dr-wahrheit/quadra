@@ -51,3 +51,7 @@ Non è necessario ricostruire lo storico precedente. La data reale sostituirà l
 
 ## Confini
 Questo documento non autorizza deploy, push, modifiche a credenziali o configurazioni di produzione. Regione e ambiente AWS saranno fissati prima di creare risorse. La preparazione dei dati e dei comandi precede il provisioning. Import CSV, collegamenti bancari automatici, app Capacitor e registrazione offline restano passi successivi.
+
+## Avanzamento — 27 novembre 2026
+
+Implementato il primo contratto TypeScript/Zod per lo spazio personale e i comandi iniziali di conti, fondi e allocazioni. Testati centesimi, date, proprietà dello spazio, ripetizioni, conflitti di versione, copertura e chiusura della configurazione. Il contratto è indipendente dalla demo e non esegue salvataggi. Restano da estendere i dati e i comandi a finanziamenti, ricorrenze e operazioni quotidiane prima dell’integrazione Amplify. L’atomicità tra richieste concorrenti richiede una scrittura condizionale nell’adattatore server, non soltanto il controllo locale del contratto. Nessuna risorsa AWS o migrazione creata.

@@ -43,3 +43,9 @@ Ogni conto si apre nella pagina `/conti/:accountId`, anche dalla Home. I movimen
 ## Prossima fase
 
 Il piano della versione con dati salvati è in [PERSISTENCE-PLAN.md](./PERSISTENCE-PLAN.md). Il backend non è ancora implementato.
+
+## Contratto del primo utilizzo
+
+`src/features/finance/persistence.ts` definisce uno spazio personale vuoto e versionato, distinto dal modello demo. Gli importi sono centesimi interi sicuri, le date sono date civili validate. I comandi di configurazione creano conti e fondi, registrano allocazioni iniziali e chiudono la configurazione. Una ripetizione dello stesso comando restituisce lo stato senza duplicare le registrazioni; lo stesso identificativo con contenuto diverso viene rifiutato. Le allocazioni non cambiano i saldi fisici e devono essere coperte nel proprio perimetro.
+
+Il modulo non salva dati: prepara e valida un nuovo documento senza mutare l’originale. L’adattatore server dovrà ricavare il proprietario dall’identità autenticata e salvare documento e ricevuta insieme, condizionando la scrittura alla versione corrente. La validazione pura non sostituisce autenticazione o transazioni del database. Il contratto copre per ora soltanto la configurazione di conti e fondi; rate, ricorrenze, movimenti quotidiani e correzioni sono ancora da implementare. Non è collegato alla UI e non importa le fixture demo. Le ricevute sono senza scadenza in questo contratto iniziale; il loro archivio e i limiti dimensionali vanno definiti nell’adattatore backend.
