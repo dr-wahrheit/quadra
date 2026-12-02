@@ -55,3 +55,27 @@ Questo documento non autorizza deploy, push, modifiche a credenziali o configura
 ## Avanzamento — 27 novembre 2026
 
 Implementato il primo contratto TypeScript/Zod per lo spazio personale e i comandi iniziali di conti, fondi e allocazioni. Testati centesimi, date, proprietà dello spazio, ripetizioni, conflitti di versione, copertura e chiusura della configurazione. Il contratto è indipendente dalla demo e non esegue salvataggi. Restano da estendere i dati e i comandi a finanziamenti, ricorrenze e operazioni quotidiane prima dell’integrazione Amplify. L’atomicità tra richieste concorrenti richiede una scrittura condizionale nell’adattatore server, non soltanto il controllo locale del contratto. Nessuna risorsa AWS o migrazione creata.
+
+## Avanzamento — 1 dicembre 2026
+
+Prima fase consolidata nel commit `4fe02c7` (`feat: add persistent setup data contract`). Esteso il contratto di dominio con finanziamenti e rate residue, ricorrenze mensili e movimenti confermati (entrate, spese, trasferimenti nello stesso perimetro). Implementati saldi ricostruibili, ledger degli utilizzi dei fondi, collegamenti ai pagamenti e disponibilità in centesimi con finestra di 30 giorni. Testati duplicati, versioni superate, errori senza aggiornamenti parziali e invarianti di patrimonio/libero. Queste estensioni non sono ancora collegate alla UI o ad AWS.
+
+Restano correzioni/storni, riconciliazioni, allocazioni successive all’apertura e prelievi persistenti; poi il collegamento al backend con identità autenticata e scritture condizionali atomiche. Prima del provisioning vanno ancora fissati ambiente e regione. La memorizzazione del documento intero e delle ricevute nel contratto non è un progetto fisico DynamoDB: lo schema fisico dovrà gestire dimensioni, indici e storico.
+
+## Avanzamento — 2 dicembre 2026
+
+Aggiunti comandi di allocazione/rilascio, snapshot di riconciliazione con rettifiche del saldo, storno motivato con sostituzione e ciclo completo dei prelievi dalla riserva. Lo storico originale è conservato; i movimenti riconciliati non si possono riscrivere. I prelievi richiesti proteggono sia il conto sorgente sia la copertura della riserva. Testati patrimonio invariato fino alla ricezione, accredito una sola volta, annullamento, rettifiche successive e rollback di sostituzioni invalide.
+
+Il contratto resta separato dalla UI demo e non salva ancora su database. Prossimo blocco: definire schema fisico, paginazione e ricevute, implementare l’adattatore server con identità attendibile e salvataggio condizionale atomico, quindi accesso e primo utilizzo nella UI. La gestione di nuove anagrafiche dopo l’onboarding richiede ancora l’estensione dei comandi; il reset demo non dovrà mai cancellare uno spazio reale.
+
+## Avanzamento — adattatore server
+
+Implementato l’adattatore SDK v3 per DynamoDB, con record separati per dominio, ricevute e movimenti per conto; commit transazionale con versione, ripetizioni idempotenti e caricamento del dominio con controllo della versione tra pagine. Aggiunto un ingresso AppSync/Lambda che deriva il proprietario dal contesto Cognito atteso e la data dal giorno italiano. Schema e limiti sono in SERVER-PERSISTENCE.md. Nessuna risorsa AWS è stata creata e nessun endpoint è esposto. Restano provisioning Amplify, schema/mapping AppSync, accesso utente, integrazione UI e test reali in un ambiente di sviluppo scelto.
+
+## Avanzamento — definizioni Amplify Gen 2
+
+Aggiunti backend/auth/data/function, tabella e allarmi CDK, policy baseline generata con IAM Policy Autopilot e mapping AppSync/Lambda allineato al payload verificato nella sintesi completa. Preparati test del contratto API e delle risorse, con 82 test complessivi. Nessun ambiente AWS avviato. Restano scelta del target di sviluppo, revisione del template e della baseline, conferma provisioning, test reali e collegamento della UI. Dettagli in AMPLIFY-BACKEND.md.
+
+## Avanzamento — primo sandbox AWS
+
+Distribuito quadra-dev in eu-west-1 con il profilo zapshort, dopo conferma esplicita. Stack e risorse completati; tabella attiva, deletion protection e rifiuto API senza autenticazione verificati. Non sono stati aggiunti permessi al profilo. Lettura dello stato PITR negata, pur essendo configurato nel template distribuito; proposta una sola azione di lettura limitata alla tabella, senza applicarla. amplify_outputs.json generato e ignorato da Git. La UI resta demo: successivi accesso, primo utilizzo e test autenticati.

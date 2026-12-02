@@ -30,3 +30,9 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Amplify / CDK generated deployment artifacts
+.amplify/
+cdk.out/
+amplify_outputs.json
+amplifyconfiguration.json

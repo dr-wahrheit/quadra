@@ -42,10 +42,40 @@ Ogni conto si apre nella pagina `/conti/:accountId`, anche dalla Home. I movimen
 
 ## Prossima fase
 
-Il piano della versione con dati salvati è in [PERSISTENCE-PLAN.md](./PERSISTENCE-PLAN.md). Il backend non è ancora implementato.
+Il piano della versione con dati salvati è in [PERSISTENCE-PLAN.md](./PERSISTENCE-PLAN.md). È presente un primo adattatore server, ancora da collegare alle risorse AWS e alla UI.
 
 ## Contratto del primo utilizzo
 
 `src/features/finance/persistence.ts` definisce uno spazio personale vuoto e versionato, distinto dal modello demo. Gli importi sono centesimi interi sicuri, le date sono date civili validate. I comandi di configurazione creano conti e fondi, registrano allocazioni iniziali e chiudono la configurazione. Una ripetizione dello stesso comando restituisce lo stato senza duplicare le registrazioni; lo stesso identificativo con contenuto diverso viene rifiutato. Le allocazioni non cambiano i saldi fisici e devono essere coperte nel proprio perimetro.
 
-Il modulo non salva dati: prepara e valida un nuovo documento senza mutare l’originale. L’adattatore server dovrà ricavare il proprietario dall’identità autenticata e salvare documento e ricevuta insieme, condizionando la scrittura alla versione corrente. La validazione pura non sostituisce autenticazione o transazioni del database. Il contratto copre per ora soltanto la configurazione di conti e fondi; rate, ricorrenze, movimenti quotidiani e correzioni sono ancora da implementare. Non è collegato alla UI e non importa le fixture demo. Le ricevute sono senza scadenza in questo contratto iniziale; il loro archivio e i limiti dimensionali vanno definiti nell’adattatore backend.
+Il modulo non salva dati: prepara e valida un nuovo documento senza mutare l’originale. L’adattatore server dovrà ricavare il proprietario dall’identità autenticata e salvare documento e ricevuta insieme, condizionando la scrittura alla versione corrente. La validazione pura non sostituisce autenticazione o transazioni del database. Il contratto include ora finanziamenti con più rate, ricorrenze mensili e registrazioni confermate di entrate, spese e trasferimenti tra conti dello stesso perimetro. Il contratto comprende anche allocazioni successive all’apertura, correzioni tracciate, snapshot di riconciliazione e ciclo dei prelievi dalla riserva. Non è collegato alla UI e non importa le fixture demo. Le ricevute sono senza scadenza in questo contratto iniziale; il loro archivio e i limiti dimensionali vanno definiti nell’adattatore backend.
+
+## Comandi finanziari persistenti
+
+`applyFinanceCommand` riceve il proprietario e la data civile dal contesto server attendibile; il client non può scegliere il proprietario o aggirare i controlli inviando una data diversa. `applySetupCommand` resta l’ingresso di compatibilità per i soli comandi iniziali.
+
+- I finanziamenti contengono le rate ancora da pagare alla data di partenza. Ogni rata ha un identificativo unico nello spazio personale e un conto/fondo di pagamento. Il debito M1 è la somma delle rate residue registrate; la distinzione tra capitale e interessi non è ancora modellata.
+- Le ricorrenze hanno una prima scadenza dalla data di partenza e frequenza mensile. Il giorno originale viene ripristinato dopo i mesi più corti. Le rate si registrano nel finanziamento, senza creare una seconda regola ricorrente per gli stessi addebiti.
+- `recordMovement` registra solo operazioni concluse, dalla data di partenza alla data server. I collegamenti a rata o ricorrenza sono espliciti. La rata va pagata per l’importo previsto; una ricorrenza può avere un importo effettivo diverso.
+- Una spesa coperta produce nel nuovo documento sia il movimento reale sia un `fundEntries` negativo collegato. Il saldo fondo deriva dalle allocazioni iniziali più questo ledger, senza un campo saldo autoritativo. Nessuna modifica viene applicata al documento originale quando un comando fallisce.
+- `persistentAvailability` calcola importi in centesimi: fondi e tutte le rate residue sono impegnati; per le ricorrenze, sono impegnate soltanto le quote scoperte dalla data server al giorno +29 incluso. La copertura dei fondi viene consumata una sola volta tra gli impegni. I pagamenti collegati sostituiscono le rispettive prenotazioni.
+- Il saldo di ogni conto deriva dal saldo iniziale più entrate, uscite e trasferimenti. Il passaggio dalla riserva all’operativo usa il percorso dedicato di richiesta, invio e ricezione.
+
+Questo è ancora un contratto di dominio, non un backend o una migrazione dei dati demo. L’adattatore server prepara salvataggi condizionali atomici, paginazione per conto e ricevute separate; resta da collegarlo alle risorse AWS; i comandi non vanno esposti come scritture CRUD indipendenti.
+
+## Operazioni successive alla configurazione
+
+- `allocateFund` aggiunge un’allocazione positiva o un rilascio negativo al ledger. Non modifica saldi fisici e rifiuta saldi fondo negativi o impegni senza copertura.
+- `reconcile` registra lo snapshot alla data server, compresi saldo ricostruito, saldo osservato, motivazione e movimenti inclusi. La differenza entra nella ricostruzione del saldo; la verifica senza differenza conserva comunque lo snapshot. I movimenti antecedenti all’ultima verifica non possono essere aggiunti retroattivamente; nuovi movimenti nello stesso giorno sono consentiti.
+- `correctMovement` conserva l’originale e registra uno storno motivato, con eventuale sostituzione atomica avente un nuovo identificativo. Il ledger del fondo riceve la voce inversa e una rata/ricorrenza collegata torna aperta. Non si può stornare due volte né invalidare un movimento già incluso in uno snapshot: in quel caso si registra una rettifica tramite riconciliazione. Uno storno che consumerebbe denaro già speso o prenotato viene rifiutato.
+- `requestReserveTransfer` prenota soltanto la liquidità libera della riserva e del conto scelto. `advanceReserveTransfer` permette invio, poi ricezione; l’annullamento è possibile soltanto prima dell’invio. I saldi derivano dai passaggi registrati e le somme in transito rimangono nel patrimonio, escluse dal libero operativo. La data prevista non attiva azioni automatiche. La cronologia del prelievo conserva data di richiesta/invio/ricezione e stato; l’adattatore UI dovrà presentarla accanto ai movimenti senza creare ulteriori addebiti o accrediti.
+
+Tutti questi comandi condividono controllo del proprietario, versione e ricevuta idempotente. Il nuovo documento viene restituito soltanto se tutta l’operazione è valida; il backend deve ancora salvarlo atomicamente. Contratto e test sono locali: nessuna nuova schermata o scrittura AWS è stata aggiunta. La creazione di nuovi conti, fondi, finanziamenti o regole dopo la configurazione iniziale non è ancora esposta da questo contratto.
+
+## Adattatore server
+
+`src/server/finance/` contiene l’adattatore DynamoDB e l’ingresso per eventi AppSync/Lambda. Il progetto non espone ancora queste operazioni al browser. Schema fisico, confine dell’identità, accessi, protocollo di concorrenza e limiti sono descritti in [SERVER-PERSISTENCE.md](./SERVER-PERSISTENCE.md). I test usano uno storage simulato senza credenziali o chiamate AWS.
+
+## Definizioni Amplify Gen 2
+
+La cartella amplify/ definisce Cognito, operazioni custom AppSync e funzione finanziaria con tabella DynamoDB. Il sandbox quadra-dev è stato distribuito in eu-west-1 con il profilo zapshort; la UI non è ancora collegata. [AMPLIFY-BACKEND.md](./AMPLIFY-BACKEND.md) descrive schema API, risorse, verifiche e il passaggio al primo sandbox. La UI continua a usare dati demo finché non viene collegata al backend reale. `npx tsc --noEmit` controlla anche le definizioni Amplify; npm run test comprende la sintesi locale dei costrutti CDK. Non eseguire ampx sandbox come controllo locale: crea risorse.

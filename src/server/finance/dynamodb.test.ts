@@ -1,0 +1,360 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+import type {
+  GetCommandInput,
+  QueryCommandInput,
+  PutCommandInput,
+  TransactWriteCommandInput,
+} from "@aws-sdk/lib-dynamodb";
+import {
+  accountBalanceCents,
+  persistentFundBalanceCents,
+  type FinanceCommand,
+  type PersistentWorkspace,
+} from "../../features/finance/persistence";
+import { DynamoFinanceStore, type DynamoTransport } from "./dynamodb.server";
+import { createFinanceResolver } from "./resolver.server";
+type Item = Record<string, unknown>;
+const id = (item: Item) => JSON.stringify([item["pk"], item["sk"]]);
+class FakeDynamo implements DynamoTransport {
+  rows = new Map<string, Item>();
+  writes: TransactWriteCommandInput[] = [];
+  reads: GetCommandInput[] = [];
+  queries: QueryCommandInput[] = [];
+  pageSize = 2;
+  failNext = false;
+  loseReply = false;
+  onQuery: (() => void) | undefined;
+  async get(input: GetCommandInput) {
+    this.reads.push(input);
+    const row = this.rows.get(id(input.Key!));
+    return { $metadata: {}, ...(row ? { Item: structuredClone(row) } : {}) };
+  }
+  async put(input: PutCommandInput) {
+    if (this.rows.has(id(input.Item!)))
+      throw Object.assign(new Error("conditional"), { name: "ConditionalCheckFailedException" });
+    this.rows.set(id(input.Item!), structuredClone(input.Item!));
+    return { $metadata: {} };
+  }
+  async query(input: QueryCommandInput) {
+    this.queries.push(input);
+    this.onQuery?.();
+    const values = input.ExpressionAttributeValues!;
+    let rows = [...this.rows.values()].filter((r) => r["pk"] === values[":pk"]);
+    rows = rows.filter((r) =>
+      values[":prefix"]
+        ? String(r["sk"]).startsWith(values[":prefix"])
+        : String(r["sk"]) >= values[":from"] && String(r["sk"]) <= values[":to"],
+    );
+    rows.sort((a, b) => (a["sk"] === b["sk"] ? 0 : String(a["sk"]) < String(b["sk"]) ? -1 : 1));
+    if (input.ScanIndexForward === false) rows.reverse();
+    if (input.ExclusiveStartKey) {
+      const at = rows.findIndex((r) => id(r) === id(input.ExclusiveStartKey!));
+      rows = rows.slice(at + 1);
+    }
+    const count = Math.min(input.Limit ?? this.pageSize, this.pageSize),
+      page = rows.slice(0, count);
+    const last = rows.length > count ? page.at(-1) : undefined;
+    return {
+      $metadata: {},
+      Items: structuredClone(page),
+      ...(last ? { LastEvaluatedKey: { pk: last["pk"], sk: last["sk"] } } : {}),
+    };
+  }
+  async transact(input: TransactWriteCommandInput) {
+    await Promise.resolve();
+    this.writes.push(input);
+    if (this.failNext) {
+      this.failNext = false;
+      throw new Error("transport failure");
+    }
+    for (const action of input.TransactItems ?? []) {
+      const put = action.Put!;
+      const previous = this.rows.get(id(put.Item!));
+      const failed =
+        put.ConditionExpression === "attribute_not_exists(pk)"
+          ? Boolean(previous)
+          : put.ConditionExpression === "#version = :expected"
+            ? previous?.["version"] !== put.ExpressionAttributeValues?.[":expected"]
+            : false;
+      if (failed)
+        throw Object.assign(new Error("conflict"), {
+          name: "TransactionCanceledException",
+          CancellationReasons: [{ Code: "ConditionalCheckFailed" }],
+        });
+    }
+    for (const action of input.TransactItems ?? [])
+      this.rows.set(id(action.Put!.Item!), structuredClone(action.Put!.Item!));
+    if (this.loseReply) {
+      this.loseReply = false;
+      throw new Error("reply lost");
+    }
+    return { $metadata: {} };
+  }
+}
+const today = "2026-12-02";
+const command = (
+  s: PersistentWorkspace,
+  operation: FinanceCommand["operation"],
+  name = `command-${s.version}`,
+): FinanceCommand => ({ id: name, workspaceId: s.id, expectedVersion: s.version, operation });
+const account = {
+  id: "mps",
+  name: "MPS",
+  short: "M",
+  color: "mps" as const,
+  currency: "EUR" as const,
+  role: "operativo" as const,
+  access: "immediata" as const,
+  openingDate: today,
+  openingBalanceCents: 10000,
+};
+async function setup() {
+  const io = new FakeDynamo(),
+    store = new DynamoFinanceStore(io, "test");
+  let s = await store.create("owner", "space", today);
+  s = await store.execute("owner", command(s, { type: "createAccount", account }), today);
+  return { io, store, s };
+}
+const expense = {
+  id: "expense",
+  accountId: "mps",
+  destinationId: null,
+  kind: "expense" as const,
+  amountCents: 1000,
+  date: today,
+  description: "Spesa",
+  fundId: "gas",
+  installmentId: null,
+  recurringId: null,
+  occurrenceDate: null,
+};
+describe("Adattatore DynamoDB", () => {
+  it("crea uno spazio una volta e isola le letture sul proprietario", async () => {
+    const { io, store, s } = await setup();
+    expect((await store.create("owner", "space", today)).version).toBe(s.version);
+    await expect(store.load("other", "space")).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(store.create("owner", "space", "2026-12-01")).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(io.reads.every((r) => r.ConsistentRead === true)).toBe(true);
+  });
+  it("salva movimento e ledger nella stessa transazione e li ricarica da più pagine", async () => {
+    const { io, store, s: initial } = await setup();
+    let s = initial;
+    s = await store.execute(
+      "owner",
+      command(s, {
+        type: "createFund",
+        fund: { id: "gas", name: "Gas", role: "operativo", targetCents: 10000, targetDate: null },
+      }),
+      today,
+    );
+    s = await store.execute(
+      "owner",
+      command(s, {
+        type: "allocateOpening",
+        entry: { id: "opening", fundId: "gas", date: today, amountCents: 3000, kind: "opening" },
+      }),
+      today,
+    );
+    s = await store.execute("owner", command(s, { type: "completeSetup" }), today);
+    const c = command(s, { type: "recordMovement", movement: expense });
+    s = await store.execute("owner", c, today);
+    const writes = io.writes.at(-1)!.TransactItems!;
+    expect(writes.some((w) => String(w.Put?.Item?.["sk"]).startsWith("D#movements#"))).toBe(true);
+    expect(writes.some((w) => String(w.Put?.Item?.["sk"]).startsWith("D#fundEntries#"))).toBe(true);
+    expect(writes.some((w) => String(w.Put?.Item?.["sk"]).startsWith("R#"))).toBe(true);
+    const loaded = await store.load("owner", "space");
+    expect(accountBalanceCents(loaded, "mps")).toBe(9000);
+    expect(persistentFundBalanceCents(loaded, "gas")).toBe(2000);
+    expect(loaded.receipts).toEqual([]);
+    const count = io.writes.length;
+    await store.execute("owner", c, today);
+    expect(io.writes).toHaveLength(count);
+    expect(io.queries.some((q) => Boolean(q.ExclusiveStartKey))).toBe(true);
+  });
+  it("impedisce aggiornamenti parziali e recupera un invio la cui risposta è andata persa", async () => {
+    const { io, store, s } = await setup();
+    const c = command(s, {
+      type: "createFund",
+      fund: { id: "gas", name: "Gas", role: "operativo", targetCents: 1000, targetDate: null },
+    });
+    io.failNext = true;
+    await expect(store.execute("owner", c, today)).rejects.toThrow("transport");
+    expect((await store.load("owner", "space")).funds).toEqual([]);
+    io.loseReply = true;
+    await expect(store.execute("owner", c, today)).rejects.toThrow("lost");
+    const saved = await store.execute("owner", c, today);
+    expect(saved.funds).toHaveLength(1);
+    expect(saved.version).toBe(s.version + 1);
+    await expect(
+      store.execute("owner", { ...c, operation: { type: "completeSetup" } }, today),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+  it("consente una sola scrittura concorrente sulla stessa versione", async () => {
+    const { store, s } = await setup();
+    const a = command(
+      s,
+      {
+        type: "createFund",
+        fund: { id: "a", name: "A", role: "operativo", targetCents: 100, targetDate: null },
+      },
+      "a",
+    );
+    const b = command(
+      s,
+      {
+        type: "createFund",
+        fund: { id: "b", name: "B", role: "operativo", targetCents: 100, targetDate: null },
+      },
+      "b",
+    );
+    const result = await Promise.allSettled([
+      store.execute("owner", a, today),
+      store.execute("owner", b, today),
+    ]);
+    expect(result.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect((await store.load("owner", "space")).funds).toHaveLength(1);
+  });
+  it("riconosce due invii concorrenti dello stesso comando senza duplicare", async () => {
+    const { store, s } = await setup();
+    const c = command(s, {
+      type: "createFund",
+      fund: { id: "gas", name: "Gas", role: "operativo", targetCents: 100, targetDate: null },
+    });
+    const [a, b] = await Promise.all([
+      store.execute("owner", c, today),
+      store.execute("owner", c, today),
+    ]);
+    expect(a.version).toBe(b.version);
+    expect((await store.load("owner", "space")).funds).toHaveLength(1);
+  });
+  it("ricomincia una lettura se la versione cambia durante la paginazione", async () => {
+    const { io, store } = await setup();
+    io.queries = [];
+    let changed = false;
+    io.onQuery = () => {
+      if (changed) return;
+      changed = true;
+      const entry = [...io.rows.entries()].find(([, v]) => v["sk"] === "META")!;
+      const old = JSON.parse(String(entry[1]["payload"]));
+      io.rows.set(entry[0], {
+        ...entry[1],
+        version: old.version + 1,
+        payload: JSON.stringify({ ...old, version: old.version + 1 }),
+      });
+    };
+    const loaded = await store.load("owner", "space");
+    expect(loaded.version).toBe(2);
+    expect(io.queries).toHaveLength(2);
+  });
+  it("pagina i movimenti per conto e rifiuta cursori di altri proprietari o filtri", async () => {
+    const { io, store, s } = await setup();
+    let state = await store.execute("owner", command(s, { type: "completeSetup" }), today);
+    for (let i = 0; i < 5; i++)
+      state = await store.execute(
+        "owner",
+        command(state, {
+          type: "recordMovement",
+          movement: { ...expense, fundId: null, id: `expense-${i}`, amountCents: 10 },
+        }),
+        today,
+      );
+    const first = await store.movements("owner", {
+      workspaceId: "space",
+      accountId: "mps",
+      limit: 2,
+    });
+    expect(first.items).toHaveLength(2);
+    expect(first.cursor).not.toBeNull();
+    const second = await store.movements("owner", {
+      workspaceId: "space",
+      accountId: "mps",
+      limit: 2,
+      cursor: first.cursor,
+    });
+    expect(second.items).toHaveLength(2);
+    expect(first.items).not.toEqual(second.items);
+    await expect(
+      store.movements("other", { workspaceId: "space", accountId: "mps", cursor: first.cursor }),
+    ).rejects.toMatchObject({ code: "INVALID_COMMAND" });
+    await expect(
+      store.movements("owner", {
+        workspaceId: "space",
+        accountId: "mps",
+        from: today,
+        cursor: first.cursor,
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_COMMAND" });
+    expect(io.queries.at(-1)?.ScanIndexForward).toBe(false);
+  });
+  it("rifiuta un’operazione troppo grande prima di scrivere", async () => {
+    const { io, store, s } = await setup();
+    const count = io.writes.length;
+    const installments = Array.from({ length: 4000 }, (_, i) => ({
+      id: `rate-${i}`,
+      accountId: "mps",
+      fundId: null,
+      amountCents: 1,
+      dueDate: today,
+    }));
+    await expect(
+      store.execute(
+        "owner",
+        command(s, {
+          type: "createLiability",
+          liability: { id: "big", provider: "P", description: "D", installments },
+        }),
+        today,
+      ),
+    ).rejects.toMatchObject({ code: "LIMIT_EXCEEDED" });
+    expect(io.writes).toHaveLength(count);
+    expect((await store.load("owner", "space")).liabilities).toEqual([]);
+  });
+});
+describe("Ingresso AppSync", () => {
+  it("deriva il proprietario dall’identità verificata e rifiuta identità o campi client arbitrari", async () => {
+    const io = new FakeDynamo(),
+      store = new DynamoFinanceStore(io, "test");
+    const resolver = createFinanceResolver(store, {
+      cognitoIssuer: "https://issuer.example",
+      now: () => new Date("2026-12-02T12:00:00Z"),
+    });
+    const event = {
+      fieldName: "createFinanceWorkspace",
+      arguments: { workspaceId: "space", startDate: today },
+    };
+    await expect(resolver(event)).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+    await expect(
+      resolver({ ...event, identity: { sub: "owner", issuer: "https://other.example" } }),
+    ).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+    const identity = { sub: "owner", issuer: "https://issuer.example" };
+    await expect(
+      resolver({ ...event, identity, arguments: { ...event.arguments, ownerId: "forged" } }),
+    ).rejects.toMatchObject({ code: "INVALID_COMMAND" });
+    expect(((await resolver({ ...event, identity })) as PersistentWorkspace).ownerId).toBe("owner");
+  });
+  it("usa il giorno italiano e non restituisce errori grezzi dello storage", async () => {
+    const io = new FakeDynamo(),
+      store = new DynamoFinanceStore(io, "test");
+    const resolver = createFinanceResolver(store, {
+      cognitoIssuer: "https://issuer.example",
+      now: () => new Date("2026-12-01T23:30:00Z"),
+    });
+    const identity = { sub: "owner", issuer: "https://issuer.example" };
+    const s = (await resolver({
+      identity,
+      fieldName: "createFinanceWorkspace",
+      arguments: { workspaceId: "space", startDate: today },
+    })) as PersistentWorkspace;
+    io.failNext = true;
+    await expect(
+      resolver({
+        identity,
+        fieldName: "executeFinanceCommand",
+        arguments: command(s, { type: "createAccount", account }),
+      }),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+  });
+});
