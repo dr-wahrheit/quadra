@@ -79,3 +79,13 @@ Aggiunti backend/auth/data/function, tabella e allarmi CDK, policy baseline gene
 ## Avanzamento — primo sandbox AWS
 
 Distribuito quadra-dev in eu-west-1 con il profilo zapshort, dopo conferma esplicita. Stack e risorse completati; tabella attiva, deletion protection e rifiuto API senza autenticazione verificati. Non sono stati aggiunti permessi al profilo. Lettura dello stato PITR negata, pur essendo configurato nel template distribuito; proposta una sola azione di lettura limitata alla tabella, senza applicarla. amplify_outputs.json generato e ignorato da Git. La UI resta demo: successivi accesso, primo utilizzo e test autenticati.
+
+## Avanzamento — login e configurazione iniziale
+
+Backend consolidato nel commit `3502c8f`. Aggiunta pagina /spazio con client Amplify Auth e trasporto GraphQL autenticato, selezione della data iniziale e configurazione di conti, fondi, rate e ricorrenze. Sessione e richieste in sospeso sono separate per identità; salvataggi non confermati vengono reinviati con lo stesso identificativo. Nessuna copia della demo nel backend.
+
+Tentativo di invito fermato da AdminGetUser negato al profilo; richiesta una policy circoscritta a verifica/creazione dell’utente nel solo pool Quadra, senza applicarla. Restano prova autenticata reale, modifica delle anagrafiche durante l’onboarding e collegamento delle operazioni quotidiane alle schermate complete.
+
+## Consolidamento del repository Quadra
+
+Nuovo repository principale dr-wahrheit/quadra. Il backend è già nel checkpoint 3502c8f; login e primo utilizzo vengono consolidati nel commit successivo. Dopo l’aggiunta dei permessi Cognito autorizzata dall’utente, l’accesso personale è stato creato e l’invio dell’invito richiesto; la prima password viene scelta dall’utente nell’app. Nessuna credenziale o dato personale è incluso nel repository.

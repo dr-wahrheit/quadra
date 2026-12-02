@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as ContiRouteImport } from './routes/conti'
 import { Route as FondiRouteImport } from './routes/fondi'
 import { Route as MovimentiRouteImport } from './routes/movimenti'
+import { Route as SpazioRouteImport } from './routes/spazio'
 import { Route as VerificaRouteImport } from './routes/verifica'
 import { Route as ContiAccountIdRouteImport } from './routes/conti_.$accountId'
 
@@ -36,6 +37,11 @@ const MovimentiRoute = MovimentiRouteImport.update({
   path: '/movimenti',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SpazioRoute = SpazioRouteImport.update({
+  id: '/spazio',
+  path: '/spazio',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const VerificaRoute = VerificaRouteImport.update({
   id: '/verifica',
   path: '/verifica',
@@ -52,6 +58,7 @@ export interface FileRoutesByFullPath {
   '/conti': typeof ContiRoute
   '/fondi': typeof FondiRoute
   '/movimenti': typeof MovimentiRoute
+  '/spazio': typeof SpazioRoute
   '/verifica': typeof VerificaRoute
   '/conti/$accountId': typeof ContiAccountIdRoute
 }
@@ -60,6 +67,7 @@ export interface FileRoutesByTo {
   '/conti': typeof ContiRoute
   '/fondi': typeof FondiRoute
   '/movimenti': typeof MovimentiRoute
+  '/spazio': typeof SpazioRoute
   '/verifica': typeof VerificaRoute
   '/conti/$accountId': typeof ContiAccountIdRoute
 }
@@ -69,22 +77,36 @@ export interface FileRoutesById {
   '/conti': typeof ContiRoute
   '/fondi': typeof FondiRoute
   '/movimenti': typeof MovimentiRoute
+  '/spazio': typeof SpazioRoute
   '/verifica': typeof VerificaRoute
   '/conti_/$accountId': typeof ContiAccountIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    '/' | '/conti' | '/fondi' | '/movimenti' | '/verifica' | '/conti/$accountId'
+    | '/'
+    | '/conti'
+    | '/fondi'
+    | '/movimenti'
+    | '/spazio'
+    | '/verifica'
+    | '/conti/$accountId'
   fileRoutesByTo: FileRoutesByTo
   to:
-    '/' | '/conti' | '/fondi' | '/movimenti' | '/verifica' | '/conti/$accountId'
+    | '/'
+    | '/conti'
+    | '/fondi'
+    | '/movimenti'
+    | '/spazio'
+    | '/verifica'
+    | '/conti/$accountId'
   id:
     | '__root__'
     | '/'
     | '/conti'
     | '/fondi'
     | '/movimenti'
+    | '/spazio'
     | '/verifica'
     | '/conti_/$accountId'
   fileRoutesById: FileRoutesById
@@ -94,6 +116,7 @@ export interface RootRouteChildren {
   ContiRoute: typeof ContiRoute
   FondiRoute: typeof FondiRoute
   MovimentiRoute: typeof MovimentiRoute
+  SpazioRoute: typeof SpazioRoute
   VerificaRoute: typeof VerificaRoute
   ContiAccountIdRoute: typeof ContiAccountIdRoute
 }
@@ -128,6 +151,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MovimentiRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/spazio': {
+      id: '/spazio'
+      path: '/spazio'
+      fullPath: '/spazio'
+      preLoaderRoute: typeof SpazioRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/verifica': {
       id: '/verifica'
       path: '/verifica'
@@ -150,6 +180,7 @@ const rootRouteChildren: RootRouteChildren = {
   ContiRoute: ContiRoute,
   FondiRoute: FondiRoute,
   MovimentiRoute: MovimentiRoute,
+  SpazioRoute: SpazioRoute,
   VerificaRoute: VerificaRoute,
   ContiAccountIdRoute: ContiAccountIdRoute,
 }

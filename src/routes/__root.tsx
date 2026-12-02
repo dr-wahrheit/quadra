@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   Outlet,
+  useRouterState,
   Link,
   createRootRouteWithContext,
   useRouter,
@@ -133,13 +134,18 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const personal = useRouterState({ select: (s) => s.location.pathname === "/spazio" });
 
   return (
     <QueryClientProvider client={queryClient}>
       <FinanceProvider>
-        <FinanceShell>
+        {personal ? (
           <Outlet />
-        </FinanceShell>
+        ) : (
+          <FinanceShell>
+            <Outlet />
+          </FinanceShell>
+        )}
         <Toaster position="top-center" />
       </FinanceProvider>
     </QueryClientProvider>

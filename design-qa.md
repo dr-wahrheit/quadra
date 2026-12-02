@@ -23,3 +23,11 @@ Prototipo con dati dimostrativi in memoria e data fissa 26 novembre 2026. Il ric
 ## Dettaglio conto come pagina dedicata
 
 Sostituita la consultazione in popup con `/conti/:accountId`. Verificata apertura dalla Home, navigazione Conti attiva, ricerca con aggiornamento URL, filtri e modulo Modifica conto limitato alla configurazione. Layout verificato desktop e mobile 390 × 844: nessuno sconfinamento orizzontale (documento e viewport 390 px). I prelievi sono filtrati per conto. Test con 200 movimenti: 25 elementi iniziali, altri 25 al comando, ricerca sull’intero elenco prima del limite e ripristino del limite quando cambiano i filtri. Il routing genera automaticamente il proprio file; nessuna modifica manuale al file generato.
+
+## Accesso personale
+
+Login verificato visivamente su desktop e a 390/320 px, mantenendo stile e colori Quadra. Documento e viewport hanno la stessa larghezza nei due controlli mobile. Verificati etichette dei campi, pulsante di accesso, recupero e ritorno alla demo. Moduli autenticati verificati tramite test React; controllo visivo end-to-end con identità reale ancora da eseguire dopo l’abilitazione dell’invito. Non è stato inserito alcun dato finanziario reale.
+
+## Prima prova autenticata
+
+Verificato sul sandbox il passaggio dall’errore di formato AWSJSON al modulo iniziale Conti, usando soltanto Aggiorna. Il controllo di identità rimane attivo. La risposta era codificata due volte, non relativa a un’altra sessione. Nessuna registrazione finanziaria effettuata dall’agente.

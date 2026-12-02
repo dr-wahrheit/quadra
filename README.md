@@ -1,24 +1,20 @@
 # Quadra
 
-Prototipo di tesoreria personale: conti, fondi virtuali, rate, ricorrenze e riconciliazione. Stato dimostrativo in memoria, senza collegamenti bancari; si ripristina ricaricando la pagina.
+Tesoreria personale: conti, fondi virtuali, rate, ricorrenze e riconciliazione. La demo conserva dati in memoria; `/spazio` collega accesso e configurazione iniziale al sandbox AWS. Nessun collegamento bancario automatico.
 
 This project was built with [Lovable](https://lovable.dev).
 
-## Build with Lovable
+## Repository
 
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/2b82b49b-6fe6-4e82-9e65-a6c6ee69ce63).
-
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
+Il repository principale è [dr-wahrheit/quadra](https://github.com/dr-wahrheit/quadra). Il progetto deriva da una bozza Lovable, ma le modifiche a questo repository non sincronizzano automaticamente il precedente progetto Lovable. Il backend corrente usa Amplify Gen 2.
 
 ## Development
 
 Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
 
 ```sh
-git clone <this-repository-url>
-cd <repository-name>
+git clone https://github.com/dr-wahrheit/quadra.git
+cd quadra
 npm i
 npm run dev
 ```
@@ -79,3 +75,7 @@ Tutti questi comandi condividono controllo del proprietario, versione e ricevuta
 ## Definizioni Amplify Gen 2
 
 La cartella amplify/ definisce Cognito, operazioni custom AppSync e funzione finanziaria con tabella DynamoDB. Il sandbox quadra-dev è stato distribuito in eu-west-1 con il profilo zapshort; la UI non è ancora collegata. [AMPLIFY-BACKEND.md](./AMPLIFY-BACKEND.md) descrive schema API, risorse, verifiche e il passaggio al primo sandbox. La UI continua a usare dati demo finché non viene collegata al backend reale. `npx tsc --noEmit` controlla anche le definizioni Amplify; npm run test comprende la sintesi locale dei costrutti CDK. Non eseguire ampx sandbox come controllo locale: crea risorse.
+
+## Accesso personale e primo utilizzo
+
+La pagina `/spazio` collega login e configurazione iniziale al sandbox AWS. La demo rimane separata e non viene salvata o importata automaticamente. Il file generato amplify_outputs.json serve per configurare il client; non è incluso nel repository. In sua assenza il collegamento personale è disabilitato. Dettagli, sessione, reinvii e limiti correnti sono in [FIRST-USE.md](./FIRST-USE.md). Il riepilogo personale è collegato; le operazioni quotidiane delle schermate demo non lo sono ancora.

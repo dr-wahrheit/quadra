@@ -1693,3 +1693,136 @@
 .account-card:hover {
   border-color: var(--ring);
 }
+
+.personal-layout {
+  min-height: 100vh;
+  background: var(--background);
+}
+.personal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 24px 32px;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+}
+.personal-main {
+  width: min(940px, 100%);
+  margin: 0 auto;
+  padding: 32px 24px 64px;
+}
+.personal-main h1 {
+  font-size: 28px;
+  font-weight: 650;
+  margin: 10px 0 16px;
+}
+.personal-main h2 {
+  font-size: 21px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+.personal-main p {
+  line-height: 1.6;
+}
+.personal-login {
+  max-width: 440px;
+  margin: 32px auto;
+}
+.personal-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+.setup-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+.personal-items {
+  margin: 16px 0;
+}
+.personal-items li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.personal-items strong {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.personal-stats {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 16px;
+}
+.personal-free {
+  padding: 24px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-radius: 10px;
+}
+.personal-free strong {
+  display: block;
+  font-size: 36px;
+  margin: 16px 0;
+}
+.personal-free p {
+  font-size: 12px;
+  opacity: 0.8;
+}
+@media (max-width: 650px) {
+  .personal-header {
+    padding: 16px;
+    flex-wrap: wrap;
+  }
+  .personal-main {
+    padding: 24px 16px 48px;
+  }
+  .personal-login {
+    margin: 12px auto;
+  }
+  .personal-stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .personal-free strong {
+    font-size: 32px;
+  }
+}
+
+.installment-input-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  align-items: end;
+  gap: 8px;
+  margin: 8px 0;
+}
+@media (max-width: 650px) {
+  .installment-input-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .installment-input-row button {
+    grid-column: 1/-1;
+    justify-self: end;
+  }
+}
+
+.setup-editor {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.personal-account {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 20px;
+  background: var(--card);
+}

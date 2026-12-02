@@ -1,3 +1,7 @@
+## Repository corrente
+
+Il repository principale di Quadra è `dr-wahrheit/quadra` (`origin`). Il remote `lovable` conserva il repository di origine del prototipo: non effettuare push verso quel remote senza istruzioni esplicite. Il blocco Lovable seguente proviene dal progetto originale; la sincronizzazione automatica non è configurata per il nuovo repository. Il backend corrente è Amplify Gen 2.
+
 <!-- LOVABLE:BEGIN -->
 
 > [!IMPORTANT]
@@ -43,5 +47,5 @@ use the editor.
 ## Quadra development checks
 
 - Run `npm run test`, `npm run lint` and `npm run build` for behavior changes. `npx tsc --noEmit` verifies types without editing generated routes.
-- Keep changes local until explicitly authorized to commit/push; Lovable syncs pushed changes from the connected branch.
+- Keep changes local until explicitly authorized to commit/push. Publish authorized changes to the Quadra origin; the legacy Lovable remote is separate.
 - Current UX decisions: preserve the existing design, put upcoming payments and unverified balances before compact account/fund previews, use the Quadra name, and keep account colors consistent. Do not persist demo state.

@@ -117,7 +117,15 @@ export function FinanceShell({ children }: { children: ReactNode }) {
             </Button>
           </div>
         </header>
-        <main className="page">{children}</main>
+        <main className="page">
+          <Button asChild variant="subtle" className="mb-4">
+            <Link to="/spazio">
+              Accedi al mio spazio
+              <ArrowRight size={14} />
+            </Link>
+          </Button>
+          {children}
+        </main>
       </div>
       <nav className="mobile-nav" aria-label="Navigazione mobile">
         {navigation.map((item) => (
