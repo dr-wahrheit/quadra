@@ -6,7 +6,7 @@ Account AWS 565944438128, regione eu-west-1, credenziali locali profilo zapshort
 
 ## Pacchetto
 
-amplify.yml esegue npm ci, ampx pipeline-deploy per app/branch e i controlli del repository prima della build. Gli outputs sono generati per il backend di quel branch e non versionati. Il preset Nitro aws-amplify produce .amplify-hosting con runtime Node 22. Verificati avvio del compute e risposta HTTP 200 sulle cinque aree e sul dettaglio conto.
+amplify.yml usa Bun 1.4.5 e bun.lock con installazione frozen, poi ampx pipeline-deploy per app/branch e i controlli del repository prima della build. Gli outputs sono generati per il backend di quel branch e non versionati. Il preset Nitro aws-amplify produce .amplify-hosting con runtime Node 22. Verificati avvio del compute e risposta HTTP 200 sulle cinque aree e sul dettaglio conto.
 
 ## Dati e autenticazione
 
@@ -29,3 +29,7 @@ Dopo approvazione esplicita dell’utente, il ruolo amplify-quadra-production è
 Passaggi successivi: collegare repo/branch Amplify, pubblicare le modifiche attraverso il workflow GitHub autorizzato, distribuire backend/frontend, verificare gli outputs e le protezioni effettive, invitare l’utente nel nuovo pool e provare login/configurazione. Non riutilizzare l’utente Cognito del sandbox come se fosse quello di produzione.
 
 L’utente ha autorizzato temporaneamente, per questo progetto, di bypassare il passaggio tramite PR.
+
+## Primo tentativo Amplify
+
+App d17bj6ya3xm1rh creata dall’utente in eu-west-1. Il primo job si è fermato su npm ci perché il progetto versiona bun.lock e non package-lock.json. Corretta la pipeline per usare Bun con frozen lockfile e rendere Bun disponibile anche durante pipeline-deploy. L’app è stata creata come WEB: il pacchetto SSR richiede WEB_COMPUTE. Prima di rilanciare occorre allineare anche il buildSpec eventualmente salvato nella console, che può prevalere sul file del repository.
