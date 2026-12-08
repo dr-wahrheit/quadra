@@ -36,3 +36,5 @@ dist-ssr
 cdk.out/
 amplify_outputs.json
 amplifyconfiguration.json
+
+.amplify-hosting/
