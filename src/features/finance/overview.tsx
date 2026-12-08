@@ -33,7 +33,8 @@ export function Overview() {
       name: rule.description,
       accountId: rule.accountId,
       amount: rule.amount,
-      tag: rule.uncovered > 0 ? `${euro(rule.uncovered, 2)} già accantonati` : "Già nel fondo",
+      tag:
+        rule.uncovered > 0 ? `${euro(rule.uncovered, 2)} già accantonati` : "Già nel salvadanaio",
       onClick: () =>
         dialogs.openMovement({
           accountId: rule.accountId,
@@ -59,7 +60,7 @@ export function Overview() {
   const buckets = [
     { label: "Libero", value: t.free, color: "var(--lime)", className: "bar-free" },
     {
-      label: "Nei fondi",
+      label: "Nei salvadanai",
       value: t.fundsOperating,
       color: "var(--hero-muted)",
       className: "bar-funds",
@@ -83,7 +84,7 @@ export function Overview() {
     <>
       <PageHeading
         title="Il tuo denaro, oggi."
-        subtitle="Già considerati fondi, rate e ricorrenze."
+        subtitle="Già considerati salvadanai, rate e ricorrenze."
         onAdd={() => dialogs.openMovement()}
       />
       <section className="summary-grid" aria-label="Situazione finanziaria">
@@ -107,7 +108,7 @@ export function Overview() {
                 {euro(t.free, 2)}
               </div>
               <p className="free-caption">
-                Fondi, rate e ricorrenze dei prossimi 30 giorni già considerati.
+                Salvadanai, rate e ricorrenze dei prossimi 30 giorni già considerati.
               </p>
             </div>
             <div className="summary-icon">
@@ -153,13 +154,13 @@ export function Overview() {
           <details className="budget-explanation">
             <summary>Come si calcola</summary>
             <p>
-              {euro(t.operating, 2)} sui conti per le spese − {euro(t.fundsOperating, 2)} nei fondi
-              − {euro(t.uncovered, 2)} di rate − {euro(t.recurringUncovered, 2)} di ricorrenze non
-              già coperte.
+              {euro(t.operating, 2)} sui conti per le spese − {euro(t.fundsOperating, 2)} nei
+              salvadanai − {euro(t.uncovered, 2)} di rate − {euro(t.recurringUncovered, 2)} di
+              ricorrenze non già coperte.
             </p>
             <p>
-              I fondi sono quote degli stessi soldi, non altri conti. I risparmi tenuti da parte
-              restano fuori dal budget.
+              I salvadanai sono quote degli stessi soldi, non altri conti. I risparmi tenuti da
+              parte restano fuori dal budget.
             </p>
             <p>
               Ricorrenze dal {shortDate(DEMO_DATE)} al {shortDate(forecastEnd())}, inclusi. Le
@@ -281,10 +282,10 @@ export function Overview() {
         </section>
         <section>
           <SectionHeading
-            title="Denaro nei fondi"
+            title="Denaro nei salvadanai"
             count={euro(t.fundsOperating + t.fundsReserve)}
             to="/fondi"
-            link="Tutti i fondi"
+            link="Tutti i salvadanai"
           />
           <div className="funds-list">
             {state.funds.slice(0, 2).map((f) => (
@@ -292,7 +293,7 @@ export function Overview() {
             ))}
           </div>
           <p className="form-help">
-            {euro(t.fundsReserve)} dei fondi sono già coperti dai risparmi tenuti da parte.
+            {euro(t.fundsReserve)} dei salvadanai sono già coperti dai risparmi tenuti da parte.
           </p>
         </section>
       </div>

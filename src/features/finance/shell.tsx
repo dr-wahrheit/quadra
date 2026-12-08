@@ -25,7 +25,7 @@ import { useFinance } from "./context";
 const navigation = [
   { to: "/" as const, name: "Panoramica", icon: LayoutDashboard },
   { to: "/conti" as const, name: "Conti", icon: Wallet },
-  { to: "/fondi" as const, name: "Fondi", icon: Shapes },
+  { to: "/fondi" as const, name: "Salvadanai", icon: Shapes },
   { to: "/movimenti" as const, name: "Movimenti", icon: List },
 ];
 export function FinanceShell({ children }: { children: ReactNode }) {

@@ -1,6 +1,6 @@
 # Quadra
 
-Tesoreria personale: conti, fondi virtuali, rate, ricorrenze e riconciliazione. La demo conserva dati in memoria; `/spazio` collega accesso e configurazione iniziale al sandbox AWS. Nessun collegamento bancario automatico.
+Tesoreria personale: conti, fondi virtuali, rate, ricorrenze e riconciliazione. L’app usa lo spazio personale autenticato; login e configurazione iniziale sono in `/spazio`; le cinque schermate operative condividono lo stesso spazio autenticato. Le cinque schermate operative usano il backend personale dopo la configurazione iniziale. Nessun collegamento bancario automatico.
 
 This project was built with [Lovable](https://lovable.dev).
 
@@ -79,3 +79,11 @@ La cartella amplify/ definisce Cognito, operazioni custom AppSync e funzione fin
 ## Accesso personale e primo utilizzo
 
 La pagina `/spazio` collega login e configurazione iniziale al sandbox AWS. La demo rimane separata e non viene salvata o importata automaticamente. Il file generato amplify_outputs.json serve per configurare il client; non è incluso nel repository. In sua assenza il collegamento personale è disabilitato. Dettagli, sessione, reinvii e limiti correnti sono in [FIRST-USE.md](./FIRST-USE.md). Il riepilogo personale è collegato; le operazioni quotidiane delle schermate demo non lo sono ancora.
+
+Durante il primo utilizzo i conti sono modificabili e rimovibili con conferma. La rimozione è bloccata quando esistono collegamenti o coperture da proteggere; il saldo iniziale non è modificabile con questi comandi dopo il completamento. Le modifiche richiedono che il codice del backend e del client sia aggiornato alla stessa feature.
+
+La data di partenza è modificabile durante la configurazione iniziale, mantenendo gli importi dei saldi e degli accantonamenti. Le scadenze non vengono spostate e non possono precedere la nuova data. Il cambio è bloccato dopo il completamento o in presenza di storico. «Ricarica dati» rilegge i dati salvati nel cloud senza salvare i moduli non confermati.
+
+Durante la configurazione iniziale anche i salvadanai possono essere modificati e rimossi con conferma, rispettando coperture e collegamenti. Conti e salvadanai condividono la posizione dell’elenco e azioni con sole icone, etichette accessibili e suggerimenti al passaggio del puntatore. La rimozione archivia i record e libera le somme nel rispettivo perimetro, mantenendo invariati i saldi dei conti.
+
+I finanziamenti supportano anche «Rate tutte uguali»: numero di rate residue, importo e prima scadenza generano un piano mensile con riepilogo. La modalità manuale resta disponibile per importi o date diversi.

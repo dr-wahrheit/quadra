@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   Outlet,
-  useRouterState,
   Link,
   createRootRouteWithContext,
   useRouter,
@@ -13,8 +12,6 @@ import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
-import { FinanceProvider } from "@/features/finance/context";
-import { FinanceShell } from "@/features/finance/shell";
 import { Toaster } from "@/components/ui/sonner";
 
 function NotFoundComponent() {
@@ -134,20 +131,11 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
-  const personal = useRouterState({ select: (s) => s.location.pathname === "/spazio" });
 
   return (
     <QueryClientProvider client={queryClient}>
-      <FinanceProvider>
-        {personal ? (
-          <Outlet />
-        ) : (
-          <FinanceShell>
-            <Outlet />
-          </FinanceShell>
-        )}
-        <Toaster position="top-center" />
-      </FinanceProvider>
+      <Outlet />
+      <Toaster position="top-center" />
     </QueryClientProvider>
   );
 }

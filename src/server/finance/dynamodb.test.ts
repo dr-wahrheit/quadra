@@ -8,6 +8,7 @@ import type {
 } from "@aws-sdk/lib-dynamodb";
 import {
   accountBalanceCents,
+  monthlyInstallmentDates,
   persistentFundBalanceCents,
   type FinanceCommand,
   type PersistentWorkspace,
@@ -129,6 +130,94 @@ const expense = {
   recurringId: null,
   occurrenceDate: null,
 };
+it("salva atomicamente la nuova data con saldi e accantonamenti e supporta il reinvio", async () => {
+  const { store, s } = await setup();
+  const fund = await store.execute(
+    "owner",
+    command(s, {
+      type: "createFund",
+      fund: { id: "f", name: "Test", role: "operativo", targetCents: 1000, targetDate: null },
+    }),
+    today,
+  );
+  const funded = await store.execute(
+    "owner",
+    command(fund, {
+      type: "allocateOpening",
+      entry: { id: "e", fundId: "f", date: today, kind: "opening", amountCents: 1000 },
+    }),
+    today,
+  );
+  const input = command(funded, { type: "updateSetupStartDate", startDate: "2026-12-01" });
+  await store.execute("owner", input, today);
+  const loaded = await store.load("owner", s.id);
+  expect(loaded?.startDate).toBe("2026-12-01");
+  expect(loaded?.accounts[0]?.openingDate).toBe("2026-12-01");
+  expect(loaded?.openingEntries[0]?.date).toBe("2026-12-01");
+  const replay = await store.execute("owner", input, today);
+  expect(replay.version).toBe(loaded?.version);
+});
+it("conserva modifica e archiviazione del salvadanaio e delle sue voci dopo ricaricamento", async () => {
+  const { store, s, io } = await setup();
+  const fund = {
+    id: "f",
+    name: "Test",
+    role: "operativo" as const,
+    targetCents: 0,
+    targetDate: null,
+  };
+  let next = await store.execute(
+    "owner",
+    command(s, {
+      type: "createFund",
+      fund,
+      openingEntry: { id: "e", fundId: "f", date: today, kind: "opening", amountCents: 2000 },
+    }),
+    today,
+  );
+  next = await store.execute(
+    "owner",
+    command(next, {
+      type: "updateSetupFund",
+      fund: { ...fund, name: "Edited" },
+      openingAmountCents: 0,
+      openingEntryId: "unused",
+    }),
+    today,
+  );
+  let loaded = await store.load("owner", s.id);
+  expect(loaded.funds[0]?.name).toBe("Edited");
+  expect(persistentFundBalanceCents(loaded, "f")).toBe(0);
+  const remove = command(next, { type: "removeSetupFund", fundId: "f" });
+  await store.execute("owner", remove, today);
+  const count = io.writes.length;
+  await store.execute("owner", remove, today);
+  expect(io.writes.length).toBe(count);
+  loaded = await store.load("owner", s.id);
+  expect(loaded.funds[0]?.archived).toBe(true);
+  expect(loaded.openingEntries[0]?.id).toBe("e");
+  expect(io.writes.every((w) => w.TransactItems?.every((item) => !item.Delete))).toBe(true);
+});
+it("salva cento rate in un unico finanziamento senza cento scritture transazionali", async () => {
+  const { store, s, io } = await setup();
+  const installments = monthlyInstallmentDates(today, 100).map((dueDate, i) => ({
+    id: `i-${i}`,
+    dueDate,
+    amountCents: 100,
+    accountId: "mps",
+    fundId: null,
+  }));
+  const input = command(s, {
+    type: "createLiability",
+    liability: { id: "hundred", provider: "Test", description: "Cento rate", installments },
+  });
+  await store.execute("owner", input, today);
+  expect(io.writes.at(-1)?.TransactItems).toHaveLength(3);
+  expect((await store.load("owner", s.id)).liabilities[0]?.installments).toEqual(installments);
+  const count = io.writes.length;
+  await store.execute("owner", input, today);
+  expect(io.writes.length).toBe(count);
+});
 describe("Adattatore DynamoDB", () => {
   it("crea uno spazio una volta e isola le letture sul proprietario", async () => {
     const { io, store, s } = await setup();
@@ -173,6 +262,27 @@ describe("Adattatore DynamoDB", () => {
     await store.execute("owner", c, today);
     expect(io.writes).toHaveLength(count);
     expect(io.queries.some((q) => Boolean(q.ExclusiveStartKey))).toBe(true);
+  });
+  it("salva modifiche e archiviazioni senza cancellazioni fisiche e le ricarica", async () => {
+    const { store, io, s } = await setup();
+    const updated = await store.execute(
+      "owner",
+      command(s, {
+        type: "updateSetupAccount",
+        account: { ...account, name: "Corretto", openingBalanceCents: 12000 },
+      }),
+      today,
+    );
+    const removal = command(updated, { type: "removeSetupAccount", accountId: "mps" });
+    const archived = await store.execute("owner", removal, today);
+    const loaded = await store.load("owner", "space");
+    expect(loaded.accounts[0]).toMatchObject({
+      name: "Corretto",
+      archived: true,
+      openingBalanceCents: 12000,
+    });
+    expect(io.writes.at(-1)?.TransactItems?.every((item) => Boolean(item.Put))).toBe(true);
+    expect(await store.execute("owner", removal, today)).toEqual(archived);
   });
   it("impedisce aggiornamenti parziali e recupera un invio la cui risposta è andata persa", async () => {
     const { io, store, s } = await setup();

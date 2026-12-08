@@ -1,11 +1,24 @@
-import { Link } from "@tanstack/react-router";
+import { PersonalOperations } from "./operations";
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, LogOut, RefreshCw } from "lucide-react";
+import {
+  LogOut,
+  RefreshCw,
+  Pencil,
+  Trash2,
+  Plus,
+  Check,
+  X,
+  PiggyBank,
+  CreditCard,
+  Repeat2,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Brand } from "../finance/shared";
 import {
   applyFinanceCommand,
   persistentAvailability,
+  persistentLiquidityCents,
+  monthlyInstallmentDates,
   accountBalanceCents,
   persistentFundBalanceCents,
   type FinanceCommand,
@@ -53,12 +66,6 @@ export function PersonalSpace() {
     <div className="personal-layout">
       <header className="personal-header">
         <Brand />
-        <Button asChild variant="ghost">
-          <Link to="/">
-            <ArrowLeft size={14} />
-            Esplora la demo
-          </Link>
-        </Button>
       </header>
       <main className="personal-main">
         {checking ? (
@@ -67,8 +74,8 @@ export function PersonalSpace() {
           <div className="account-page-summary">
             <h1>Collegamento non disponibile</h1>
             <p>
-              Questo ambiente non è ancora collegato al backend di Quadra. La demo rimane
-              disponibile.
+              Questo ambiente non è ancora collegato al backend di Quadra. Configura il collegamento
+              per accedere al tuo spazio.
             </p>
           </div>
         ) : user ? (
@@ -157,7 +164,7 @@ function Login({ onSuccess }: { onSuccess: () => Promise<void> }) {
               ? "Conferma l’accesso"
               : "Accedi a Quadra"}
       </h1>
-      <p>I tuoi dati sono salvati nel tuo spazio. La demo resta separata.</p>
+      <p>Accedi per ritrovare i dati salvati nel tuo spazio personale.</p>
       <form className="dialog-form" onSubmit={submit}>
         <label className="field">
           Email
@@ -349,9 +356,15 @@ function Workspace({ user, onExit }: { user: User; onExit: () => Promise<void> }
       <div className="personal-toolbar">
         <span className="small-tag">Spazio personale</span>
         <div className="flex gap-2">
-          <Button variant="ghost" size="sm" disabled={busy} onClick={refresh}>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy || Boolean(pending)}
+            onClick={refresh}
+            title="Rilegge i dati salvati nel cloud. Non salva i campi ancora da confermare."
+          >
             <RefreshCw size={14} />
-            Aggiorna
+            Ricarica dati
           </Button>
           <Button
             variant="ghost"
@@ -439,7 +452,12 @@ function Workspace({ user, onExit }: { user: User; onExit: () => Promise<void> }
             disabled={busy || Boolean(pending)}
           />
         ) : (
-          <PersonalSummary state={state} />
+          <PersonalOperations
+            state={state}
+            send={send}
+            disabled={busy || Boolean(pending)}
+            summary={<PersonalSummary state={state} />}
+          />
         )
       ) : (
         <Button onClick={refresh} disabled={busy}>
@@ -449,7 +467,74 @@ function Workspace({ user, onExit }: { user: User; onExit: () => Promise<void> }
     </>
   );
 }
-const steps = ["Conti", "Fondi", "Rate", "Ricorrenze", "Riepilogo"];
+function SetupStartDate({ state, send, disabled }: SetupProps) {
+  const [editing, setEditing] = useState(false);
+  const [date, setDate] = useState(state.startDate);
+  const formatted = new Intl.DateTimeFormat("it-IT", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${state.startDate}T12:00:00Z`));
+  return (
+    <section className="setup-start-date" aria-labelledby="setup-start-title">
+      <div className="personal-toolbar">
+        <div>
+          <span className="eyebrow">Il punto di partenza</span>
+          <h2 id="setup-start-title">Situazione al {formatted}</h2>
+        </div>
+        {!editing && (
+          <Button variant="outline" size="sm" disabled={disabled} onClick={() => setEditing(true)}>
+            Modifica data
+          </Button>
+        )}
+      </div>
+      <p>I saldi iniziali dei conti e le somme già nei salvadanai si riferiscono a questa data.</p>
+      {editing && (
+        <form
+          className="dialog-form mt-4"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            if (await send({ type: "updateSetupStartDate", startDate: date })) setEditing(false);
+          }}
+        >
+          <label className="field">
+            Data di partenza
+            <input
+              type="date"
+              className="form-input"
+              required
+              max={personalToday()}
+              value={date}
+              disabled={disabled}
+              onChange={(event) => setDate(event.target.value)}
+            />
+          </label>
+          <p className="form-help">
+            Gli importi restano invariati: verifica che corrispondano alla nuova data. Le scadenze
+            di rate e ricorrenze non vengono spostate e non possono precederla. Salva prima
+            eventuali altri moduli compilati: il cambio data li riapre vuoti.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={disabled || date === state.startDate}>Salva data</Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={disabled}
+              onClick={() => {
+                setDate(state.startDate);
+                setEditing(false);
+              }}
+            >
+              <X size={14} aria-hidden="true" /> Annulla
+            </Button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}
+const steps = ["Conti", "Salvadanai", "Rate", "Ricorrenze", "Riepilogo"];
 function Setup({
   state,
   step,
@@ -466,9 +551,10 @@ function Setup({
   return (
     <>
       <h1>Configura il tuo spazio</h1>
+      <SetupStartDate key={state.startDate} state={state} send={send} disabled={disabled} />
       <p className="text-sm text-muted-foreground mb-5">
-        Saldi iniziali al {state.startDate}. Ogni elemento confermato viene salvato; puoi riprendere
-        in seguito.
+        Salva ogni voce con il pulsante del modulo. Puoi interrompere e riprendere dai dati già
+        salvati.
       </p>
       <nav className="setup-steps" aria-label="Configurazione iniziale">
         {steps.map((name, i) => (
@@ -486,12 +572,12 @@ function Setup({
       </nav>
       <fieldset disabled={disabled} className="setup-editor" aria-label="Dati configurazione">
         {step === 0 ? (
-          <AccountSetup state={state} send={send} disabled={disabled} />
+          <AccountSetup key={state.startDate} state={state} send={send} disabled={disabled} />
         ) : step === 1 ? (
-          <FundSetup state={state} send={send} disabled={disabled} />
+          <FundSetup key={state.startDate} state={state} send={send} disabled={disabled} />
         ) : step === 2 ? (
           <CommitmentSetup
-            key="liability"
+            key={`liability-${state.startDate}`}
             mode="liability"
             state={state}
             send={send}
@@ -499,7 +585,7 @@ function Setup({
           />
         ) : step === 3 ? (
           <CommitmentSetup
-            key="recurring"
+            key={`recurring-${state.startDate}`}
             mode="recurring"
             state={state}
             send={send}
@@ -509,11 +595,11 @@ function Setup({
           <>
             <PersonalSummary state={state} />
             <p className="form-help my-4">
-              I saldi iniziali non sono entrate. Fondi e impegni sono già considerati nel libero.
-              Controlla il riepilogo prima di terminare.
+              I saldi iniziali non sono entrate. Salvadanai e impegni sono già considerati nel
+              libero. Controlla il riepilogo prima di terminare.
             </p>
             <Button
-              disabled={disabled || !state.accounts.length}
+              disabled={disabled || !state.accounts.some((a) => !a.archived)}
               onClick={() => send({ type: "completeSetup" })}
             >
               Conferma configurazione
@@ -527,7 +613,7 @@ function Setup({
         </Button>
         {step < 4 && (
           <Button
-            disabled={disabled || (step === 0 && !state.accounts.length)}
+            disabled={disabled || (step === 0 && !state.accounts.some((a) => !a.archived))}
             onClick={() => onStep(step + 1)}
           >
             Continua
@@ -544,6 +630,12 @@ type SetupProps = {
 };
 function AccountSetup({ state, send, disabled }: SetupProps) {
   const [error, setError] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const edited = state.accounts.find((a) => a.id === editing && !a.archived);
+  const removed = state.accounts.find((a) => a.id === removing && !a.archived);
+  const editingAccount = edited ?? null;
+
   return (
     <section className="account-page-summary">
       <h2>I tuoi conti</h2>
@@ -551,16 +643,79 @@ function AccountSetup({ state, send, disabled }: SetupProps) {
         Aggiungi dove si trova il denaro. I risparmi in riserva rimangono separati dalle spese
         quotidiane.
       </p>
-      <ul className="personal-items">
-        {state.accounts.map((a) => (
-          <li key={a.id}>
-            <span className={`account-dot account-${a.color}`} />
-            {a.name}
-            <strong>{euro(a.openingBalanceCents / 100, 2)}</strong>
-          </li>
-        ))}
+      {state.accounts.some((a) => !a.archived) && <h3 className="mt-5">Conti creati</h3>}
+      <ul className="personal-items setup-items">
+        {state.accounts
+          .filter((a) => !a.archived)
+          .map((a) => (
+            <li key={a.id}>
+              <span className={`account-dot account-${a.color}`} />
+              <span className="setup-item-name">{a.name}</span>
+              <strong>{euro(a.openingBalanceCents / 100, 2)}</strong>
+              <div className="setup-account-actions">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="setup-icon-action"
+                  disabled={disabled}
+                  onClick={() => {
+                    setEditing(a.id);
+                    setRemoving(null);
+                    setError("");
+                  }}
+                  aria-label={`Modifica conto ${a.name}`}
+                  title={`Modifica conto ${a.name}`}
+                >
+                  <Pencil size={18} aria-hidden="true" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="setup-icon-action"
+                  disabled={disabled}
+                  onClick={() => {
+                    setRemoving(a.id);
+                    setEditing(null);
+                    setError("");
+                  }}
+                  aria-label={`Rimuovi conto ${a.name}`}
+                  title={`Rimuovi conto ${a.name}`}
+                >
+                  <Trash2 size={18} aria-hidden="true" />
+                </Button>
+              </div>
+            </li>
+          ))}
       </ul>
+      {removed && (
+        <div className="consequence" role="group" aria-label="Conferma rimozione conto">
+          <strong>Rimuovere {removed.name} dalla configurazione?</strong>
+          <p>
+            Il suo saldo iniziale non sarà più incluso nel patrimonio. Salvadanai e impegni
+            collegati restano protetti.
+          </p>
+          <div className="flex gap-2 mt-3">
+            <Button
+              disabled={disabled}
+              variant="destructive"
+              onClick={async () => {
+                if (await send({ type: "removeSetupAccount", accountId: removed.id }))
+                  setRemoving(null);
+              }}
+            >
+              <Trash2 size={14} aria-hidden="true" /> Conferma rimozione
+            </Button>
+            <Button disabled={disabled} variant="outline" onClick={() => setRemoving(null)}>
+              Annulla
+            </Button>
+          </div>
+        </div>
+      )}
+      <h3 className="mt-5">
+        {editingAccount ? `Modifica ${editingAccount.name}` : "Aggiungi un conto"}
+      </h3>
       <form
+        key={editingAccount?.id ?? "new-account"}
         className="dialog-form"
         onSubmit={async (e) => {
           e.preventDefault();
@@ -570,9 +725,9 @@ function AccountSetup({ state, send, disabled }: SetupProps) {
           try {
             const name = String(d.get("name"));
             const ok = await send({
-              type: "createAccount",
+              type: editingAccount ? "updateSetupAccount" : "createAccount",
               account: {
-                id: crypto.randomUUID(),
+                id: editingAccount?.id ?? crypto.randomUUID(),
                 name,
                 short: name.slice(0, 2).toUpperCase(),
                 color: String(d.get("color")) as "mps",
@@ -583,7 +738,10 @@ function AccountSetup({ state, send, disabled }: SetupProps) {
                 openingBalanceCents: parseEuroInput(String(d.get("amount"))),
               },
             });
-            if (ok) form.reset();
+            if (ok) {
+              setEditing(null);
+              form.reset();
+            }
           } catch (e) {
             setError(e instanceof Error ? e.message : "Dati non validi.");
           }
@@ -596,6 +754,7 @@ function AccountSetup({ state, send, disabled }: SetupProps) {
             name="name"
             required
             maxLength={120}
+            defaultValue={editingAccount?.name ?? ""}
             placeholder="Es. MPS, N26 o altro conto"
           />
         </label>
@@ -606,20 +765,23 @@ function AccountSetup({ state, send, disabled }: SetupProps) {
             name="amount"
             inputMode="decimal"
             required
+            defaultValue={
+              editingAccount ? (editingAccount.openingBalanceCents / 100).toFixed(2) : ""
+            }
             placeholder="0,00"
           />
         </label>
         <div className="form-two">
           <label className="field">
             Ruolo
-            <select name="role" className="form-select">
+            <select name="role" className="form-select" defaultValue={editingAccount?.role}>
               <option value="operativo">Per le spese</option>
               <option value="riserva">In riserva</option>
             </select>
           </label>
           <label className="field">
             Disponibilità
-            <select name="access" className="form-select">
+            <select name="access" className="form-select" defaultValue={editingAccount?.access}>
               <option value="immediata">Immediata</option>
               <option value="differita">Differita</option>
               <option value="vincolata">Vincolata</option>
@@ -628,7 +790,7 @@ function AccountSetup({ state, send, disabled }: SetupProps) {
         </div>
         <label className="field">
           Colore del conto
-          <select name="color" className="form-select">
+          <select name="color" className="form-select" defaultValue={editingAccount?.color}>
             {["mps", "n26", "satispay", "remunerato", "santander", "coop", "cash"].map(
               (color, i) => (
                 <option key={color} value={color}>
@@ -643,26 +805,113 @@ function AccountSetup({ state, send, disabled }: SetupProps) {
             {error}
           </p>
         )}
-        <Button disabled={disabled}>Salva conto</Button>
+        <div className="flex gap-2">
+          <Button disabled={disabled}>
+            {editingAccount ? (
+              <Check size={14} aria-hidden="true" />
+            ) : (
+              <Plus size={14} aria-hidden="true" />
+            )}
+            {editingAccount ? "Salva modifiche" : "Salva conto"}
+          </Button>
+          {editingAccount && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={disabled}
+              onClick={() => {
+                setEditing(null);
+                setError("");
+              }}
+            >
+              <X size={14} aria-hidden="true" /> Annulla modifica
+            </Button>
+          )}
+        </div>
       </form>
     </section>
   );
 }
 function FundSetup({ state, send, disabled }: SetupProps) {
   const [error, setError] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const active = state.funds.filter((f) => !f.archived);
+  const edited = active.find((f) => f.id === editing);
+  const removed = active.find((f) => f.id === removing);
   return (
     <section className="account-page-summary">
-      <h2>Denaro destinato ai fondi</h2>
-      <p>I fondi indicano a cosa servirà il denaro. Non spostano soldi tra conti.</p>
-      <ul className="personal-items">
-        {state.funds.map((f) => (
+      <h2>I tuoi salvadanai</h2>
+      <p>I salvadanai indicano a cosa servirà il denaro. Non spostano soldi tra conti.</p>
+      {active.length > 0 && <h3 className="mt-5">Salvadanai creati</h3>}
+      <ul className="personal-items setup-items">
+        {active.map((f) => (
           <li key={f.id}>
-            {f.name}
+            <PiggyBank size={16} aria-hidden="true" className="setup-item-icon" />
+            <span className="setup-item-name">{f.name}</span>
             <strong>{euro(persistentFundBalanceCents(state, f.id) / 100, 2)}</strong>
+            <div className="setup-account-actions">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="setup-icon-action"
+                disabled={disabled}
+                aria-label={`Modifica salvadanaio ${f.name}`}
+                title={`Modifica salvadanaio ${f.name}`}
+                onClick={() => {
+                  setEditing(f.id);
+                  setRemoving(null);
+                  setError("");
+                }}
+              >
+                <Pencil size={18} aria-hidden="true" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="setup-icon-action"
+                disabled={disabled}
+                aria-label={`Rimuovi salvadanaio ${f.name}`}
+                title={`Rimuovi salvadanaio ${f.name}`}
+                onClick={() => {
+                  setRemoving(f.id);
+                  setEditing(null);
+                  setError("");
+                }}
+              >
+                <Trash2 size={18} aria-hidden="true" />
+              </Button>
+            </div>
           </li>
         ))}
       </ul>
+      {removed && (
+        <div className="consequence" role="group" aria-label="Conferma rimozione salvadanaio">
+          <strong>Rimuovere {removed.name} dalla configurazione?</strong>
+          <p>
+            Il denaro accantonato tornerà libero nello stesso gruppo di conti. I saldi dei conti non
+            cambiano. Un salvadanaio collegato a rate, ricorrenze o movimenti non può essere
+            rimosso.
+          </p>
+          <div className="flex gap-2 mt-3">
+            <Button
+              variant="destructive"
+              disabled={disabled}
+              onClick={async () => {
+                if (await send({ type: "removeSetupFund", fundId: removed.id })) setRemoving(null);
+              }}
+            >
+              <Trash2 size={14} aria-hidden="true" /> Conferma rimozione
+            </Button>
+            <Button variant="outline" disabled={disabled} onClick={() => setRemoving(null)}>
+              <X size={14} aria-hidden="true" /> Annulla
+            </Button>
+          </div>
+        </div>
+      )}
+      <h3 className="mt-5">{edited ? `Modifica ${edited.name}` : "Aggiungi un salvadanaio"}</h3>
       <form
+        key={edited?.id ?? "new-fund"}
         className="dialog-form"
         onSubmit={async (e) => {
           e.preventDefault();
@@ -670,97 +919,141 @@ function FundSetup({ state, send, disabled }: SetupProps) {
             d = new FormData(form);
           setError("");
           try {
-            if (
-              await send({
-                type: "createFund",
-                fund: {
-                  id: crypto.randomUUID(),
-                  name: String(d.get("name")),
-                  role: String(d.get("role")) as "operativo",
-                  targetCents: parseEuroInput(String(d.get("target") || "0")),
-                  targetDate: String(d.get("date")) || null,
-                },
-              })
-            )
+            const fundId = edited?.id ?? crypto.randomUUID();
+            const openingCents = parseEuroInput(String(d.get("opening") || "0"));
+            if (openingCents < 0)
+              throw new Error("L’importo già accantonato non può essere negativo.");
+            const fund = {
+              id: fundId,
+              name: String(d.get("name")),
+              role: String(d.get("role")) as "operativo" | "riserva",
+              targetCents: parseEuroInput(String(d.get("target") || "0")),
+              targetDate: String(d.get("date")) || null,
+            };
+            const operation: FinanceCommand["operation"] = edited
+              ? {
+                  type: "updateSetupFund",
+                  fund,
+                  openingAmountCents: openingCents,
+                  openingEntryId: crypto.randomUUID(),
+                }
+              : {
+                  type: "createFund",
+                  fund,
+                  ...(openingCents > 0
+                    ? {
+                        openingEntry: {
+                          id: crypto.randomUUID(),
+                          fundId,
+                          amountCents: openingCents,
+                          date: state.startDate,
+                          kind: "opening" as const,
+                        },
+                      }
+                    : {}),
+                };
+            if (await send(operation)) {
               form.reset();
+              setEditing(null);
+            }
           } catch (e) {
             setError(e instanceof Error ? e.message : "Dati non validi.");
           }
         }}
       >
         <label className="field">
-          Nome del fondo
-          <input name="name" className="form-input" required maxLength={120} />
+          Nome del salvadanaio
+          <input
+            name="name"
+            className="form-input"
+            required
+            maxLength={120}
+            defaultValue={edited?.name ?? ""}
+          />
+        </label>
+        <label className="field">
+          Importo già accantonato (€)
+          <input
+            name="opening"
+            defaultValue={
+              edited ? (persistentFundBalanceCents(state, edited.id) / 100).toFixed(2) : ""
+            }
+            className="form-input"
+            inputMode="decimal"
+            placeholder="0,00"
+            aria-describedby="fund-opening-help"
+          />
+          <span id="fund-opening-help" className="text-sm text-muted-foreground">
+            Quanto hai già destinato a questo salvadanaio alla data di partenza. Lascia vuoto se
+            parti da zero.
+          </span>
         </label>
         <div className="form-two">
           <label className="field">
             Obiettivo (€)
             <input
               name="target"
+              defaultValue={edited?.targetCents ? (edited.targetCents / 100).toFixed(2) : ""}
               inputMode="decimal"
               className="form-input"
               placeholder="Facoltativo"
             />
           </label>
           <label className="field">
-            Entro il
-            <input type="date" name="date" className="form-input" />
+            Entro il (facoltativo)
+            <input
+              type="date"
+              name="date"
+              defaultValue={edited?.targetDate ?? ""}
+              className="form-input"
+              aria-describedby="fund-date-help"
+            />
+            <span id="fund-date-help" className="text-sm text-muted-foreground">
+              Puoi lasciare la data vuota se non hai una scadenza.
+            </span>
           </label>
         </div>
         <label className="field">
-          Coperto da
-          <select name="role" className="form-select">
+          Dove si trova il denaro da accantonare?
+          <select
+            name="role"
+            defaultValue={edited?.role ?? "operativo"}
+            className="form-select"
+            aria-describedby="fund-role-help"
+          >
             <option value="operativo">Conti per le spese</option>
             <option value="riserva">Risparmi in riserva</option>
           </select>
         </label>
-        <Button disabled={disabled}>Crea fondo</Button>
+        <p id="fund-role-help" className="text-sm text-muted-foreground">
+          Scegli il gruppo di conti in cui resta il denaro destinato a questo salvadanaio.
+          Accantonarlo dai conti per le spese riduce il libero per le spese; dalla riserva riduce la
+          riserva libera. Non viene effettuato alcun trasferimento tra conti.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={disabled}>
+            {edited ? (
+              <Check size={14} aria-hidden="true" />
+            ) : (
+              <Plus size={14} aria-hidden="true" />
+            )}
+            {edited ? "Salva modifiche" : "Crea salvadanaio"}
+          </Button>
+          {edited && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={disabled}
+              onClick={() => {
+                setEditing(null);
+                setError("");
+              }}
+            >
+              <X size={14} aria-hidden="true" /> Annulla modifica
+            </Button>
+          )}
+        </div>
       </form>
-      {state.funds.length > 0 && (
-        <form
-          className="dialog-form mt-6"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const form = e.currentTarget,
-              d = new FormData(form);
-            setError("");
-            try {
-              if (
-                await send({
-                  type: "allocateOpening",
-                  entry: {
-                    id: crypto.randomUUID(),
-                    fundId: String(d.get("fund")),
-                    amountCents: parseEuroInput(String(d.get("amount"))),
-                    date: state.startDate,
-                    kind: "opening",
-                  },
-                })
-              )
-                form.reset();
-            } catch (e) {
-              setError(e instanceof Error ? e.message : "Dati non validi.");
-            }
-          }}
-        >
-          <h3>Quanto hai già accantonato?</h3>
-          <label className="field">
-            Fondo
-            <select className="form-select" name="fund">
-              {state.funds.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            Importo già accantonato (€)
-            <input name="amount" className="form-input" inputMode="decimal" required />
-          </label>
-          <Button disabled={disabled}>Salva accantonamento</Button>
-        </form>
-      )}
       {error && (
         <p role="alert" className="form-error">
           {error}
@@ -775,12 +1068,30 @@ function CommitmentSetup({
   send,
   disabled,
 }: SetupProps & { mode: "liability" | "recurring" }) {
-  const [account, setAccount] = useState(state.accounts[0]?.id ?? ""),
+  const [account, setAccount] = useState(state.accounts.find((a) => !a.archived)?.id ?? ""),
     [error, setError] = useState("");
   const [rows, setRows] = useState([
     { id: crypto.randomUUID(), date: state.startDate, amount: "" },
   ]);
-  const selected = state.accounts.find((a) => a.id === account);
+  const [equalInstallments, setEqualInstallments] = useState(false);
+  const [equalCount, setEqualCount] = useState("1");
+  const [equalAmount, setEqualAmount] = useState("");
+  const [equalFirstDate, setEqualFirstDate] = useState(state.startDate);
+  let equalPlan: { dates: string[]; amountCents: number; totalCents: number } | null = null;
+  try {
+    const dates = monthlyInstallmentDates(equalFirstDate, Number(equalCount));
+    const amountCents = parseEuroInput(equalAmount);
+    const total = BigInt(amountCents) * BigInt(dates.length);
+    if (
+      amountCents > 0 &&
+      total <= BigInt(Number.MAX_SAFE_INTEGER) &&
+      equalFirstDate >= state.startDate
+    )
+      equalPlan = { dates, amountCents, totalCents: Number(total) };
+  } catch {
+    /* The form explains incomplete values when submitted. */
+  }
+  const selected = state.accounts.find((a) => a.id === account && !a.archived);
   const debt = mode === "liability";
   return (
     <section className="account-page-summary">
@@ -788,12 +1099,20 @@ function CommitmentSetup({
       <p>
         {debt
           ? "Registra ogni finanziamento con le sue rate residue. Non aggiungerle anche alle ricorrenze."
-          : "Registra le spese mensili già note. Le quote scoperte dei prossimi 30 giorni riducono il libero."}
+          : "Inserisci le spese che si ripetono ogni mese, come affitto e abbonamenti. Per quelle in scadenza nei prossimi 30 giorni, Quadra tiene da parte l’importo non già coperto dai salvadanai: il libero per le spese ne tiene già conto."}
       </p>
-      <ul className="personal-items">
+      {(debt ? state.liabilities : state.recurringRules).length > 0 && (
+        <h3 className="mt-5">{debt ? "Finanziamenti inseriti" : "Ricorrenze inserite"}</h3>
+      )}
+      <ul className="personal-items setup-items">
         {(debt ? state.liabilities : state.recurringRules).map((item) => (
           <li key={item.id}>
-            {item.description}
+            {debt ? (
+              <CreditCard className="setup-item-icon" size={18} aria-hidden="true" />
+            ) : (
+              <Repeat2 className="setup-item-icon" size={18} aria-hidden="true" />
+            )}
+            <span className="setup-item-name">{item.description}</span>
             <strong>
               {"installments" in item
                 ? `${item.installments.length} rate`
@@ -816,7 +1135,15 @@ function CommitmentSetup({
               date = String(d.get("date"));
             let op: FinanceCommand["operation"];
             if (debt) {
-              const installments = rows.map((row) => ({
+              if (equalInstallments && !equalPlan)
+                throw new Error(
+                  "Controlla numero di rate (da 1 a 1200), importo positivo e prima scadenza dalla data di partenza.",
+                );
+              const sourceRows =
+                equalInstallments && equalPlan
+                  ? equalPlan.dates.map((date) => ({ date, amount: equalAmount }))
+                  : rows;
+              const installments = sourceRows.map((row) => ({
                 id: crypto.randomUUID(),
                 dueDate: row.date,
                 amountCents: parseEuroInput(row.amount),
@@ -848,12 +1175,17 @@ function CommitmentSetup({
             if (await send(op)) {
               form.reset();
               setRows([{ id: crypto.randomUUID(), date: state.startDate, amount: "" }]);
+              setEqualInstallments(false);
+              setEqualCount("1");
+              setEqualAmount("");
+              setEqualFirstDate(state.startDate);
             }
           } catch (e) {
             setError(e instanceof Error ? e.message : "Dati non validi.");
           }
         }}
       >
+        <h3>{debt ? "Aggiungi un finanziamento" : "Aggiungi una ricorrenza"}</h3>
         {debt && (
           <label className="field">
             Finanziatore
@@ -871,18 +1203,21 @@ function CommitmentSetup({
             value={account}
             onChange={(e) => setAccount(e.target.value)}
           >
-            {state.accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
+            {state.accounts
+              .filter((a) => !a.archived)
+              .map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
           </select>
         </label>
         <label className="field">
-          Fondo di copertura
+          Salvadanaio di copertura
           <select name="fund" className="form-select" key={account}>
-            <option value="">Senza fondo</option>
+            <option value="">Senza salvadanaio</option>
             {state.funds
+              .filter((f) => !f.archived)
               .filter((f) => f.role === selected?.role)
               .map((f) => (
                 <option key={f.id} value={f.id}>
@@ -894,60 +1229,140 @@ function CommitmentSetup({
         {debt ? (
           <div className="field">
             <h3>Rate residue</h3>
-            {rows.map((row, i) => (
-              <div key={row.id} className="installment-input-row">
+            <label className="installment-mode">
+              <input
+                type="checkbox"
+                checked={equalInstallments}
+                onChange={(event) => {
+                  setEqualInstallments(event.target.checked);
+                  setError("");
+                }}
+              />
+              Rate tutte uguali
+            </label>
+            {equalInstallments ? (
+              <>
+                <p className="form-help">
+                  Inserisci solo le rate ancora da pagare. Le scadenze saranno mensili: nei mesi più
+                  corti usiamo l’ultimo giorno disponibile, poi torniamo al giorno originario.
+                </p>
+                <div className="form-two">
+                  <label className="field">
+                    Numero di rate residue
+                    <input
+                      type="number"
+                      className="form-input"
+                      required
+                      min={1}
+                      max={1200}
+                      step={1}
+                      value={equalCount}
+                      onChange={(event) => setEqualCount(event.target.value)}
+                    />
+                  </label>
+                  <label className="field">
+                    Importo di ogni rata (€)
+                    <input
+                      className="form-input"
+                      inputMode="decimal"
+                      required
+                      value={equalAmount}
+                      onChange={(event) => setEqualAmount(event.target.value)}
+                    />
+                  </label>
+                </div>
                 <label className="field">
-                  Data rata {i + 1}
+                  Prima rata da pagare
                   <input
-                    className="form-input"
                     type="date"
-                    required
-                    value={row.date}
-                    onChange={(e) =>
-                      setRows((all) =>
-                        all.map((r) => (r.id === row.id ? { ...r, date: e.target.value } : r)),
-                      )
-                    }
-                  />
-                </label>
-                <label className="field">
-                  Importo rata {i + 1} (€)
-                  <input
                     className="form-input"
-                    inputMode="decimal"
                     required
-                    value={row.amount}
-                    onChange={(e) =>
-                      setRows((all) =>
-                        all.map((r) => (r.id === row.id ? { ...r, amount: e.target.value } : r)),
-                      )
-                    }
+                    min={state.startDate}
+                    value={equalFirstDate}
+                    onChange={(event) => setEqualFirstDate(event.target.value)}
                   />
                 </label>
+                {equalPlan && (
+                  <div className="consequence" role="status">
+                    <strong>
+                      {equalPlan.dates.length} rate mensili da{" "}
+                      {euro(equalPlan.amountCents / 100, 2)}
+                    </strong>
+                    <p>Totale ancora da pagare: {euro(equalPlan.totalCents / 100, 2)}.</p>
+                    <p>
+                      Prima rata:{" "}
+                      {new Intl.DateTimeFormat("it-IT", { timeZone: "UTC" }).format(
+                        new Date(`${equalPlan.dates[0]}T12:00:00Z`),
+                      )}{" "}
+                      · Ultima rata:{" "}
+                      {new Intl.DateTimeFormat("it-IT", { timeZone: "UTC" }).format(
+                        new Date(`${equalPlan.dates.at(-1)}T12:00:00Z`),
+                      )}
+                      .
+                    </p>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                {rows.map((row, i) => (
+                  <div key={row.id} className="installment-input-row">
+                    <label className="field">
+                      Data rata {i + 1}
+                      <input
+                        className="form-input"
+                        type="date"
+                        required
+                        value={row.date}
+                        onChange={(e) =>
+                          setRows((all) =>
+                            all.map((r) => (r.id === row.id ? { ...r, date: e.target.value } : r)),
+                          )
+                        }
+                      />
+                    </label>
+                    <label className="field">
+                      Importo rata {i + 1} (€)
+                      <input
+                        className="form-input"
+                        inputMode="decimal"
+                        required
+                        value={row.amount}
+                        onChange={(e) =>
+                          setRows((all) =>
+                            all.map((r) =>
+                              r.id === row.id ? { ...r, amount: e.target.value } : r,
+                            ),
+                          )
+                        }
+                      />
+                    </label>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={disabled || rows.length === 1}
+                      aria-label={`Rimuovi rata ${i + 1}`}
+                      onClick={() => setRows((all) => all.filter((r) => r.id !== row.id))}
+                    >
+                      Rimuovi
+                    </Button>
+                  </div>
+                ))}
                 <Button
                   type="button"
-                  variant="ghost"
-                  disabled={disabled || rows.length === 1}
-                  aria-label={`Rimuovi rata ${i + 1}`}
-                  onClick={() => setRows((all) => all.filter((r) => r.id !== row.id))}
+                  variant="outline"
+                  disabled={disabled}
+                  onClick={() =>
+                    setRows((all) => [
+                      ...all,
+                      { id: crypto.randomUUID(), date: state.startDate, amount: "" },
+                    ])
+                  }
                 >
-                  Rimuovi
+                  <Plus size={14} aria-hidden="true" /> Aggiungi rata
                 </Button>
-              </div>
-            ))}
-            <Button
-              type="button"
-              variant="outline"
-              disabled={disabled}
-              onClick={() =>
-                setRows((all) => [
-                  ...all,
-                  { id: crypto.randomUUID(), date: state.startDate, amount: "" },
-                ])
-              }
-            >
-              Aggiungi rata
-            </Button>
+              </>
+            )}
           </div>
         ) : (
           <div className="form-two">
@@ -981,6 +1396,7 @@ function CommitmentSetup({
 }
 function PersonalSummary({ state }: { state: PersistentWorkspace }) {
   const t = persistentAvailability(state, personalToday());
+  const liquidity = persistentLiquidityCents(state);
   return (
     <>
       <h2>
@@ -992,7 +1408,7 @@ function PersonalSummary({ state }: { state: PersistentWorkspace }) {
         <section className="personal-free">
           <span>Libero per le spese</span>
           <strong className="amount">{euro(t.operatingFreeCents / 100, 2)}</strong>
-          <p>Fondi, rate e ricorrenze scoperte dei prossimi 30 giorni già considerati.</p>
+          <p>Salvadanai, rate e ricorrenze scoperte dei prossimi 30 giorni già considerati.</p>
         </section>
         <section className="account-page-summary">
           <span>Patrimonio netto</span>
@@ -1000,31 +1416,54 @@ function PersonalSummary({ state }: { state: PersistentWorkspace }) {
           <p>Debito residuo {euro(t.debtCents / 100, 2)}</p>
         </section>
       </div>
-      <h3 className="mt-6 mb-3">I tuoi conti</h3>
-      <div className="accounts-grid">
-        {state.accounts.map((a) => (
-          <article key={a.id} className={`personal-account account-${a.color}`}>
-            <div className="account-identity">
-              <span className="account-mark">{a.short}</span>
-              <strong>{a.name}</strong>
-            </div>
-            <div className="account-balance amount">
-              {euro(accountBalanceCents(state, a.id) / 100, 2)}
-            </div>
-            <p className="account-meta">
-              {a.role === "operativo" ? "Per le spese" : "In riserva"} · {a.access}
-            </p>
-          </article>
+      <div className="accounts-grid mt-5">
+        {(
+          [
+            ["Accessibile subito", liquidity.immediata],
+            ["Con prelievo differito", liquidity.differita],
+            ["Vincolato", liquidity.vincolata],
+            ["Riserva libera", t.reserveFreeCents],
+          ] as const
+        ).map(([label, amount]) => (
+          <section key={label} className="account-page-summary">
+            <span>{label}</span>
+            <strong className="amount block my-3">{euro(amount / 100, 2)}</strong>
+          </section>
         ))}
       </div>
-      <h3 className="mt-6">Fondi</h3>
+      <p className="form-help">
+        L’accessibilità descrive quando puoi prelevare il denaro, compreso quello già impegnato. Il
+        libero per le spese esclude la riserva.
+      </p>
+      <h3 className="mt-6 mb-3">I tuoi conti</h3>
+      <div className="accounts-grid">
+        {state.accounts
+          .filter((a) => !a.archived)
+          .map((a) => (
+            <article key={a.id} className={`personal-account account-${a.color}`}>
+              <div className="account-identity">
+                <span className="account-mark">{a.short}</span>
+                <strong>{a.name}</strong>
+              </div>
+              <div className="account-balance amount">
+                {euro(accountBalanceCents(state, a.id) / 100, 2)}
+              </div>
+              <p className="account-meta">
+                {a.role === "operativo" ? "Per le spese" : "In riserva"} · {a.access}
+              </p>
+            </article>
+          ))}
+      </div>
+      <h3 className="mt-6">Salvadanai</h3>
       <ul className="personal-items">
-        {state.funds.map((f) => (
-          <li key={f.id}>
-            {f.name}
-            <strong>{euro(persistentFundBalanceCents(state, f.id) / 100, 2)}</strong>
-          </li>
-        ))}
+        {state.funds
+          .filter((f) => !f.archived)
+          .map((f) => (
+            <li key={f.id}>
+              {f.name}
+              <strong>{euro(persistentFundBalanceCents(state, f.id) / 100, 2)}</strong>
+            </li>
+          ))}
       </ul>
       {state.onboarding === "complete" && (
         <p className="form-help mt-4">

@@ -15,6 +15,11 @@ const mocks = vi.hoisted(() => ({
   save: vi.fn(),
 }));
 vi.mock("@tanstack/react-router", () => ({
+  useRouterState: ({
+    select,
+  }: {
+    select: (state: { location: { pathname: string } }) => unknown;
+  }) => select({ location: { pathname: "/spazio" } }),
   Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
 }));
 vi.mock("./client", () => ({
@@ -43,6 +48,87 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 describe("Primo utilizzo personale", () => {
+  it("crea il salvadanaio con l’importo già accantonato in un solo salvataggio", async () => {
+    workspace = applyFinanceCommand(
+      workspace,
+      {
+        id: "account",
+        workspaceId: workspace.id,
+        expectedVersion: 0,
+        operation: {
+          type: "createAccount",
+          account: {
+            id: "a",
+            name: "Test",
+            short: "T",
+            color: "mps",
+            currency: "EUR",
+            role: "operativo",
+            access: "immediata",
+            openingDate: workspace.startDate,
+            openingBalanceCents: 10000,
+          },
+        },
+      },
+      "owner",
+      "2026-12-02",
+    );
+    render(<PersonalSpace />);
+    await screen.findByRole("heading", { name: "Configura il tuo spazio" });
+    fireEvent.click(screen.getByRole("button", { name: "2. Salvadanai" }));
+    fireEvent.change(screen.getByLabelText("Nome del salvadanaio"), {
+      target: { value: "Biciclette" },
+    });
+    fireEvent.change(screen.getByLabelText("Importo già accantonato (€)", { exact: false }), {
+      target: { value: "25,50" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Crea salvadanaio" }));
+    await screen.findByText("Biciclette");
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    expect(workspace.openingEntries[0]?.amountCents).toBe(2550);
+    expect(workspace.openingEntries[0]?.fundId).toBe(workspace.funds[0]?.id);
+    expect(screen.queryByRole("button", { name: "Salva accantonamento" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Modifica salvadanaio Biciclette" }));
+    expect(screen.getByLabelText("Nome del salvadanaio")).toHaveValue("Biciclette");
+    expect(screen.getByLabelText(/Importo già accantonato/)).toHaveValue("25.50");
+    fireEvent.change(screen.getByLabelText("Nome del salvadanaio"), {
+      target: { value: "Bici nuova" },
+    });
+    fireEvent.change(screen.getByLabelText(/Importo già accantonato/), { target: { value: "30" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salva modifiche" }));
+    await screen.findByText("Bici nuova");
+    expect(workspace.openingEntries[0]?.amountCents).toBe(3000);
+    fireEvent.click(screen.getByRole("button", { name: "Rimuovi salvadanaio Bici nuova" }));
+    fireEvent.click(screen.getByRole("button", { name: "Annulla" }));
+    expect(workspace.funds[0]?.archived).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Rimuovi salvadanaio Bici nuova" }));
+    fireEvent.click(screen.getByRole("button", { name: "Conferma rimozione" }));
+    await waitFor(() => expect(screen.queryByText("Bici nuova")).not.toBeInTheDocument());
+    expect(workspace.funds[0]?.archived).toBe(true);
+  });
+
+  it("permette di annullare o salvare la data iniziale e chiarisce il ricaricamento", async () => {
+    render(<PersonalSpace />);
+    await screen.findByRole("heading", { name: "Situazione al 2 dicembre 2026" });
+    expect(screen.getByRole("button", { name: "Ricarica dati" })).toHaveAttribute(
+      "title",
+      expect.stringContaining("cloud"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Modifica data" }));
+    fireEvent.change(screen.getByLabelText("Data di partenza"), {
+      target: { value: "2026-12-01" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Annulla" }));
+    expect(mocks.save).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Modifica data" }));
+    fireEvent.change(screen.getByLabelText("Data di partenza"), {
+      target: { value: "2026-12-01" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Salva data" }));
+    await screen.findByRole("heading", { name: "Situazione al 1 dicembre 2026" });
+    expect(workspace.startDate).toBe("2026-12-01");
+  });
+
   it("gestisce la password temporanea prima di caricare lo spazio", async () => {
     mocks.getCurrentUser.mockRejectedValueOnce(new Error("not signed in"));
     mocks.signIn.mockResolvedValue({
@@ -78,6 +164,120 @@ describe("Primo utilizzo personale", () => {
     await screen.findByText("Conto personale");
     expect(workspace.accounts[0]?.openingBalanceCents).toBe(123456);
     expect(workspace.accounts).toHaveLength(1);
+  });
+  it("precompila la modifica e richiede conferma prima della rimozione", async () => {
+    workspace = applyFinanceCommand(
+      workspace,
+      {
+        id: "initial",
+        workspaceId: "personal",
+        expectedVersion: 0,
+        operation: {
+          type: "createAccount",
+          account: {
+            id: "mps",
+            name: "MPS",
+            short: "M",
+            color: "mps",
+            currency: "EUR",
+            role: "operativo",
+            access: "differita",
+            openingDate: "2026-12-02",
+            openingBalanceCents: 12345,
+          },
+        },
+      },
+      "owner",
+      "2026-12-02",
+    );
+    render(<PersonalSpace />);
+    await screen.findByRole("heading", { name: "Configura il tuo spazio" });
+    fireEvent.click(screen.getByRole("button", { name: "Modifica conto MPS" }));
+    expect(screen.getByLabelText("Nome del conto")).toHaveValue("MPS");
+    expect(screen.getByLabelText("Saldo iniziale (€)")).toHaveValue("123.45");
+    expect(screen.getByLabelText("Disponibilità")).toHaveValue("differita");
+    fireEvent.change(screen.getByLabelText("Nome del conto"), {
+      target: { value: "MPS corretto" },
+    });
+    fireEvent.change(screen.getByLabelText("Saldo iniziale (€)"), { target: { value: "200,50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salva modifiche" }));
+    await screen.findByRole("button", { name: "Modifica conto MPS corretto" });
+    expect(workspace.accounts[0]?.openingBalanceCents).toBe(20050);
+    expect(workspace.accounts).toHaveLength(1);
+    const count = mocks.save.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Rimuovi conto MPS corretto" }));
+    expect(mocks.save).toHaveBeenCalledTimes(count);
+    fireEvent.click(screen.getByRole("button", { name: "Annulla" }));
+    expect(mocks.save).toHaveBeenCalledTimes(count);
+    fireEvent.click(screen.getByRole("button", { name: "Rimuovi conto MPS corretto" }));
+    fireEvent.click(screen.getByRole("button", { name: "Conferma rimozione" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Rimuovi conto MPS corretto" }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(workspace.accounts[0]?.archived).toBe(true);
+    expect(screen.getByRole("button", { name: "Continua" })).toBeDisabled();
+  });
+
+  it("salva cento rate uguali da un modulo compatto e conserva le righe manuali al cambio modalità", async () => {
+    workspace = applyFinanceCommand(
+      workspace,
+      {
+        id: "account",
+        workspaceId: workspace.id,
+        expectedVersion: 0,
+        operation: {
+          type: "createAccount",
+          account: {
+            id: "a",
+            name: "Test",
+            short: "T",
+            color: "mps",
+            currency: "EUR",
+            role: "operativo",
+            access: "immediata",
+            openingDate: workspace.startDate,
+            openingBalanceCents: 1000000,
+          },
+        },
+      },
+      "owner",
+      "2026-12-02",
+    );
+    render(<PersonalSpace />);
+    await screen.findByRole("heading", { name: "Configura il tuo spazio" });
+    fireEvent.click(screen.getByRole("button", { name: "3. Rate" }));
+    fireEvent.change(screen.getByLabelText("Finanziatore"), { target: { value: "Test" } });
+    fireEvent.change(screen.getByLabelText("Descrizione"), { target: { value: "Finanziamento" } });
+    fireEvent.change(screen.getByLabelText("Importo rata 1 (€)"), { target: { value: "99" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Rate tutte uguali" }));
+    fireEvent.change(screen.getByLabelText("Numero di rate residue"), { target: { value: "100" } });
+    fireEvent.change(screen.getByLabelText("Importo di ogni rata (€)"), {
+      target: { value: "12,50" },
+    });
+    fireEvent.change(screen.getByLabelText("Prima rata da pagare"), {
+      target: { value: "2027-01-31" },
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("100 rate mensili");
+    expect(screen.queryByLabelText("Data rata 1")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Rate tutte uguali" }));
+    expect(screen.getByLabelText("Importo rata 1 (€)")).toHaveValue("99");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Rate tutte uguali" }));
+    expect(screen.getByLabelText("Numero di rate residue")).toHaveValue(100);
+    fireEvent.click(screen.getByRole("button", { name: "Salva finanziamento" }));
+    await screen.findByText("100 rate");
+    const installments = workspace.liabilities[0]!.installments;
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    expect(installments).toHaveLength(100);
+    expect(new Set(installments.map((i) => i.id)).size).toBe(100);
+    expect(installments.every((i) => i.amountCents === 1250)).toBe(true);
+    expect(installments.slice(0, 3).map((i) => i.dueDate)).toEqual([
+      "2027-01-31",
+      "2027-02-28",
+      "2027-03-31",
+    ]);
+    expect(screen.getByRole("checkbox", { name: "Rate tutte uguali" })).not.toBeChecked();
   });
   it("registra rate con importi e date distinti tramite righe del modulo", async () => {
     workspace = applyFinanceCommand(

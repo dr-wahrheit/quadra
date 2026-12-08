@@ -12,7 +12,7 @@ export function Funds() {
     <>
       <PageHeading
         title="Ogni euro, uno scopo."
-        subtitle="I fondi sono destinazioni virtuali: il denaro resta nei tuoi conti."
+        subtitle="I salvadanai sono destinazioni virtuali: il denaro resta nei tuoi conti."
       />
       <div className="big-stat-row">
         <div>

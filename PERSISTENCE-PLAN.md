@@ -89,3 +89,7 @@ Tentativo di invito fermato da AdminGetUser negato al profilo; richiesta una pol
 ## Consolidamento del repository Quadra
 
 Nuovo repository principale dr-wahrheit/quadra. Il backend è già nel checkpoint 3502c8f; login e primo utilizzo vengono consolidati nel commit successivo. Dopo l’aggiunta dei permessi Cognito autorizzata dall’utente, l’accesso personale è stato creato e l’invio dell’invito richiesto; la prima password viene scelta dall’utente nell’app. Nessuna credenziale o dato personale è incluso nel repository.
+
+## Modifica e rimozione dei conti di configurazione
+
+Implementati updateSetupAccount e removeSetupAccount, modulo precompilato, conferma/annullamento, archiviazione e protezione di fondi e riferimenti. Valido solo durante onboarding draft. Il nuovo campo archived è opzionale nei dati precedenti e assume false. Testati dominio, reinvii, persistenza su storage simulato e flussi React; 102 test superati. Lambda aggiornata sul sandbox quadra-dev, senza ricreare tabella o reinserire dati. Prova autenticata completata: creazione di un conto fittizio, modifica persistente dopo ricaricamento e rimozione confermata dopo un secondo ricaricamento. Il conto di prova è archiviato e non ci sono conti attivi; onboarding lasciato in bozza. Sandbox destinato ai test, produzione non ancora creata.

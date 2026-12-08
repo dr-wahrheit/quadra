@@ -272,7 +272,7 @@ export function MovementDialog({
           )}
           {mode === "uscita" && (
             <div className="field">
-              <label htmlFor="movement-fund">Usa un fondo</label>
+              <label htmlFor="movement-fund">Usa un salvadanaio</label>
               <select
                 id="movement-fund"
                 className="form-select"
@@ -282,7 +282,7 @@ export function MovementDialog({
                   setError("");
                 }}
               >
-                <option value="">Senza fondo · dal denaro libero</option>
+                <option value="">Senza salvadanaio · dal denaro libero</option>
                 {state.funds
                   .filter((f) => f.role === selectedAccount?.role)
                   .map((f) => (
@@ -331,8 +331,8 @@ export function MovementDialog({
           )}
           {insufficient ? (
             <div className="form-error" role="alert">
-              Fondo insufficiente: mancano {euro(value - balance, 2)}. Riduci l’importo o scegli
-              «Senza fondo».
+              Salvadanaio insufficiente: mancano {euro(value - balance, 2)}. Riduci l’importo o
+              scegli «Senza salvadanaio».
             </div>
           ) : (
             value > 0 &&
@@ -342,14 +342,14 @@ export function MovementDialog({
                   {mode === "trasferimento"
                     ? "Il denaro cambia conto, non il patrimonio."
                     : fund
-                      ? "Questa spesa è già coperta dal fondo."
+                      ? "Questa spesa è già coperta dal salvadanaio."
                       : mode === "entrata"
                         ? "Il saldo del conto aumenta."
                         : "La spesa viene sottratta dal conto."}
                 </strong>
                 {mode === "uscita" && fund ? (
                   <>
-                    Conto −{euro(value, 2)} · Fondo −{euro(value, 2)}
+                    Conto −{euro(value, 2)} · Salvadanaio −{euro(value, 2)}
                     <br />
                   </>
                 ) : null}
@@ -394,7 +394,10 @@ export function FundDialog({ fund, onClose }: { fund: Fund | null; onClose: () =
         throw new Error("Inserisci un importo maggiore di zero.");
       const next = allocate(state, fund.id, signed);
       if (
-        update(() => next, mode === "alloca" ? "Denaro destinato al fondo" : "Allocazione liberata")
+        update(
+          () => next,
+          mode === "alloca" ? "Denaro destinato al salvadanaio" : "Allocazione liberata",
+        )
       )
         onClose();
     } catch (err) {
@@ -463,7 +466,7 @@ export function FundDialog({ fund, onClose }: { fund: Fund | null; onClose: () =
             {value > 0 && (
               <>
                 <br />
-                Saldo fondo: {euro(balance)} → {euro(balance + signed)}
+                Saldo salvadanaio: {euro(balance)} → {euro(balance + signed)}
                 <br />
                 {fund.role === "operativo"
                   ? `Libero per le spese: ${euro(totals(state).free)} → ${euro(totals(state).free - signed)}`
@@ -482,7 +485,7 @@ export function FundDialog({ fund, onClose }: { fund: Fund | null; onClose: () =
           </Button>
         </form>
         <div>
-          <h3 className="text-xs font-semibold mb-3">Storico del fondo</h3>
+          <h3 className="text-xs font-semibold mb-3">Storico del salvadanaio</h3>
           {state.entries
             .filter((e) => e.fundId === fund.id)
             .slice(-4)
@@ -539,7 +542,7 @@ export function AccountDialog({
     const t = totals(next);
     if (t.free < 0 || t.reserveFree < 0) {
       setError(
-        "Questo cambio di ruolo lascerebbe fondi o rate senza copertura. Rivedi prima gli impegni.",
+        "Questo cambio di ruolo lascerebbe salvadanai o rate senza copertura. Rivedi prima gli impegni.",
       );
       return;
     }
@@ -635,7 +638,7 @@ export function InstallmentDialog({ open, onClose }: { open: boolean; onClose: (
           <span className="eyebrow">Debito ancora da saldare</span>
           <div className="amount">{euro(debt)}</div>
           <span className="small-tag warning">
-            {euro(totals(state).uncovered)} non coperti da fondi
+            {euro(totals(state).uncovered)} non coperti da salvadanai
           </span>
         </div>
         <div>
@@ -801,8 +804,8 @@ export function ReserveTransferDialog({
           <div className="consequence">
             <strong>Non è ancora denaro per le spese.</strong>Il libero resta{" "}
             {euro(totals(state).free, 2)} e il patrimonio non cambia. Sono prelevabili solo risparmi
-            non già destinati a fondi o altri prelievi. Confermerai separatamente l’uscita dal conto
-            e l’arrivo effettivo.
+            non già destinati a salvadanai o altri prelievi. Confermerai separatamente l’uscita dal
+            conto e l’arrivo effettivo.
           </div>
           {error && (
             <div className="form-error" role="alert">

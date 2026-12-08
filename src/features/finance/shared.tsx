@@ -223,7 +223,7 @@ export function FundRow({ fund, onClick }: { fund: Fund; onClick: () => void }) 
         size="icon"
         className="h-7 w-7"
         onClick={onClick}
-        aria-label={`Gestisci fondo ${fund.name}`}
+        aria-label={`Gestisci salvadanaio ${fund.name}`}
         title={`Gestisci ${fund.name}`}
       >
         <ArrowRight size={13} />
@@ -268,7 +268,7 @@ export function TransactionRow({ transaction }: { transaction: Transaction }) {
             </>
           )}
           <span>· {shortDate(transaction.date)}</span>
-          {fund && <span>· Fondo {fund.name}</span>}
+          {fund && <span>· Salvadanaio {fund.name}</span>}
         </p>
       </div>
       <span className={`transaction-amount amount ${isPositive ? "text-success" : ""}`}>
