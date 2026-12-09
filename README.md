@@ -87,3 +87,31 @@ La data di partenza è modificabile durante la configurazione iniziale, mantenen
 Durante la configurazione iniziale anche i salvadanai possono essere modificati e rimossi con conferma, rispettando coperture e collegamenti. Conti e salvadanai condividono la posizione dell’elenco e azioni con sole icone, etichette accessibili e suggerimenti al passaggio del puntatore. La rimozione archivia i record e libera le somme nel rispettivo perimetro, mantenendo invariati i saldi dei conti.
 
 I finanziamenti supportano anche «Rate tutte uguali»: numero di rate residue, importo e prima scadenza generano un piano mensile con riepilogo. La modalità manuale resta disponibile per importi o date diversi.
+
+## Carte di credito e reintegri periodici
+
+In Conti, anche dopo la configurazione iniziale, si possono configurare carte a saldo e reintegri tra conti operativi. Gli acquisti carta si registrano da Nuovo movimento; Panoramica e Conti mostrano estratti da saldare, reintegri stimati, somme in viaggio e addebiti previsti per conto. Lo storico dedicato è disponibile in Movimenti e nel dettaglio conto, con ricerca, filtro e storni motivati.
+
+La chiusura carta include il giorno scelto; l’addebito è nel mese successivo. Nei mesi più corti i giorni sono limitati alla fine del mese, poi ripristinati. Il debito iniziale permette di partire senza ricostruire acquisti precedenti. Il plafond non entra nelle disponibilità. Un acquisto riduce subito patrimonio e libero; il saldo dell’estratto chiude il debito e addebita il conto senza una seconda spesa. La copertura di un salvadanaio viene consumata all’acquisto. Una ricorrenza collegata all’acquisto non viene prenotata di nuovo.
+
+I reintegri settimanali o mensili stimano la differenza dal saldo obiettivo, tenendo conto di rimborsi, entrate e ricariche già in viaggio. Una sola regola attiva può reintegrare una destinazione. L’invio confermato addebita la banca e crea denaro in transito; la conferma di arrivo accredita la destinazione. Il trasferimento conserva patrimonio e libero; non è una spesa ricorrente. Si può registrare direttamente una ricarica già arrivata. Le stime non inviano ordini né generano scritture automatiche; gli importi reali vanno confermati. Non vengono accumulate ricariche omesse delle settimane precedenti: la previsione usa l’ultima scadenza del periodo corrente o la successiva già non registrata.
+
+Le nuove collezioni sono opzionali nei documenti precedenti e persistite come record DynamoDB dello stesso spazio, senza migrazioni dei saldi o nuove risorse AWS. Client e funzione devono essere aggiornati insieme; dopo il deploy ricaricare il frontend. M1 gestisce saldi integrali degli estratti, non credito revolving o rimborsi del negoziante; lo storno corregge una registrazione errata. Le previsioni per conto includono addebiti noti, non entrate future né spese non ancora registrate.
+
+Nel modulo carta, la situazione iniziale è separata in «Estratto conto già chiuso e ancora da pagare» e «Spese del periodo in corso già effettuate alla partenza», ognuno con importo e data di addebito. Entrambi sono opzionali, impegnano denaro una volta sola e sono modificabili durante la configurazione. Il periodo in corso mantiene la propria chiusura: non può essere saldato prima. Un eventuale importo unico precedente è conservato nella prima voce, con invito a verificarne il periodo. Gli acquisti già compresi negli importi iniziali non devono essere reinseriti singolarmente.
+
+Il riepilogo iniziale e la Panoramica mostrano anche le carte con totale ancora da saldare, conto di addebito e dettaglio delle scadenze. Questi importi sono già compresi nei totali del motore finanziario: il dettaglio non aggiunge una seconda prenotazione. I salvadanai del riepilogo hanno la relativa icona.
+
+Nel riepilogo, dopo le carte e prima dei salvadanai, ogni finanziamento mostra nome, finanziatore, debito e rate residue, prima rata ancora da pagare e relativo conto. Il piano è espandibile e caricato nell’interfaccia 25 righe alla volta, con stato pagata/da pagare e conto per ciascuna rata. Pagamenti stornati riaprono la rata nel dettaglio; i finanziamenti saldati restano visibili con residuo zero. Questa sezione è di sola lettura e non modifica i totali finanziari.
+
+## Quote automatiche dei salvadanai
+
+Ogni salvadanaio può avere una quota settimanale o mensile con prima scadenza. Si configura insieme al salvadanaio durante il primo utilizzo e dalla pagina Salvadanai dopo il completamento. Le quote iniziano soltanto dopo la conferma della configurazione. Il saldo già accantonato e la quota periodica sono distinti; l’obiettivo resta indicativo e non disattiva il piano automaticamente.
+
+All’apertura, al ritorno nell’app e al cambio di giorno mentre è visibile, il client rilegge lo spazio e richiede al backend gli accantonamenti scaduti. Il controllo del cambio giorno avviene ogni minuto solo nell’app; non esiste un processo giornaliero AWS. Ogni operazione finanziaria applica anche le quote divenute coperte, per esempio dopo un’entrata o un rilascio. Una richiesta dall’esito incerto rimane nella coda esistente e sospende la sincronizzazione fino alla verifica.
+
+Il server usa la data civile Europe/Rome e accantona quote intere solo quando il libero del gruppo del salvadanaio è almeno pari alla quota. Considera prima salvadanai esistenti, finanziamenti, carte, ricorrenze e prelievi prenotati. Non prende denaro dall’altro gruppo di conti. Quote scoperte rimangono in attesa; gli arretrati sono elaborati in ordine di scadenza e, a parità di data, di creazione del piano. Si registrano scadenza originaria e data effettiva: il saldo bancario resta invariato. Si recuperano al massimo 25 quote per comando; il client prosegue finché ci sono quote coperte. Gli aggiornamenti senza accantonamenti non scrivono una nuova versione.
+
+La modifica di un piano conserva le allocazioni precedenti e disattiva le quote future o scoperte del vecchio piano, come indicato nel modulo. Il nuovo piano parte dalla nuova data scelta (dopo l’apertura non antecedente a oggi). Il rilascio manuale di un accantonamento non fa riapplicare la stessa quota nello stesso periodo.
+
+La favicon usa il simbolo Quadra a tre barre, con SVG, fallback ICO e icona Home Apple; il file Lovable è stato sostituito.

@@ -59,3 +59,17 @@ Prima dell’uso reale: test integrato in ambiente di sviluppo su AWS, verifica 
 ## Validazione locale completata
 
 75 test superati in 8 file, inclusi 10 test dell’adattatore/resolver. Verificati commit multiplo, fallimento senza scritture parziali, risposta persa, invii concorrenti identici e diversi, caricamento con versione cambiata e cursori isolati. TypeScript e build di produzione riusciti; lint con zero errori e 8 avvisi preesistenti. Installazione verificata con bun.lock congelato, senza modificare la minimumReleaseAge.
+
+## Carte a saldo e reintegri
+
+Le collezioni `creditCards`, `cardPurchases`, `cardSettlements`, `topUpRules`, `topUpTransfers` sono record D# aggiuntivi, con default vuoto per gli spazi esistenti. Lo stesso controllo di versione e la stessa ricevuta proteggono configurazione, acquisto, saldo, invio, arrivo e storno. Le modifiche dei metadati non riscrivono saldi e scadenze degli acquisti esistenti. I conti collegati e i salvadanai con storico sono protetti da rimozioni/cambi di ruolo incompatibili.
+
+I saldi carta e i reintegri sono proiettati nel feed del conto: i primi con `kind=card_settlement`, i secondi con `kind=topup` e direzione in/out. Il conto di origine vede la data invio; la destinazione vede la data ricezione. Lo storno mantiene le proiezioni con `reversed=true`. Gli acquisti carta sono uno storico di debito separato, non movimenti bancari. Le riconciliazioni includono gli identificativi delle scritture effettive e impediscono di stornare un saldo o reintegro già verificato. L’arrivo dopo una verifica della banca resta consentito perché modifica soltanto il conto di destinazione.
+
+## Quote automatiche dei salvadanai
+
+`fundContributionRules` è una nuova collezione D# con default vuoto per gli spazi precedenti. Il piano contiene importo, frequenza, prima data, gruppo derivato dal salvadanaio, versione di creazione e ultima scadenza accantonata (`throughDate`). Il gruppo non viene accettato come parametro del piano. Modifiche disattivano il vecchio piano senza cancellarlo. I comandi createFund/updateSetupFund accettano il piano opzionale; setFundContribution lo configura dopo il primo utilizzo; accrueFundContributions richiede il recupero senza una data fornita dal client.
+
+Ogni quota genera un FundEntry di allocazione con ID deterministico piano/scadenza, contributionRuleId, scheduledDate e data effettiva server. Ledger, avanzamento del piano, versione e ricevuta sono salvati insieme. Il controllo del libero è ripetuto a ogni quota, includendo il debito carta e gli altri impegni. Un comando applica al massimo 25 quote (al massimo 25 nuovi record ledger e 25 aggiornamenti di piano, oltre alle normali scritture) e mantiene i limiti transazionali esistenti. La sincronizzazione prosegue in più comandi, usando le stesse protezioni di versione e reinvio.
+
+Un accrueFundContributions senza quote coperte restituisce lo stato con versione invariata senza scrivere né ricevuta né dati finanziari; se quel medesimo tentativo viene riprovato quando una quota è divenuta esigibile può applicarla, sempre una volta sola. Le letture getFinanceWorkspace restano prive di scritture. La UI non invia nuovi comandi automatici in presenza di un esito incerto; in caso di rifiuto definitivo per concorrenza ricarica lo stato. Nessun nuovo job, ruolo IAM, tabella o servizio viene creato per l’aggiornamento periodico.

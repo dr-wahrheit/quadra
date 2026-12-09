@@ -468,3 +468,220 @@ describe("Ingresso AppSync", () => {
     ).rejects.toMatchObject({ code: "UNAVAILABLE" });
   });
 });
+
+it("persiste carte, debiti e reintegri con ricevute e letture coerenti", async () => {
+  const { io, store, s: initial } = await setup();
+  let s = initial;
+  s = await store.execute(
+    "owner",
+    command(s, {
+      type: "createAccount",
+      account: { ...account, id: "sat", name: "Satispay", openingBalanceCents: 0 },
+    }),
+    today,
+  );
+  s = await store.execute(
+    "owner",
+    command(s, {
+      type: "saveCreditCard",
+      card: {
+        id: "card",
+        name: "Visa",
+        accountId: "mps",
+        closingDay: 31,
+        paymentDay: 15,
+        active: true,
+      },
+      openingDebt: { id: "opening-debt", amountCents: 1000, dueDate: "2026-12-15" },
+    }),
+    today,
+  );
+  s = await store.execute(
+    "owner",
+    command(s, {
+      type: "saveTopUpRule",
+      rule: {
+        id: "rule",
+        name: "Satispay",
+        accountId: "mps",
+        destinationId: "sat",
+        targetCents: 2000,
+        minimumCents: 500,
+        firstDate: today,
+        frequency: "weekly",
+        active: true,
+      },
+    }),
+    today,
+  );
+  s = await store.execute("owner", command(s, { type: "completeSetup" }), today);
+  const purchase = command(s, {
+    type: "recordCardPurchase",
+    purchase: {
+      id: "purchase",
+      cardId: "card",
+      date: today,
+      amountCents: 500,
+      description: "Acquisto",
+      fundId: null,
+      recurringId: null,
+      occurrenceDate: null,
+    },
+  });
+  s = await store.execute("owner", purchase, today);
+  const count = io.writes.length;
+  await store.execute("owner", purchase, today);
+  expect(io.writes.length).toBe(count);
+  s = await store.execute(
+    "owner",
+    command(s, {
+      type: "startTopUp",
+      transferId: "topup",
+      ruleId: "rule",
+      occurrenceDate: today,
+      date: today,
+      amountCents: 2000,
+      received: false,
+    }),
+    today,
+  );
+  s = await store.execute(
+    "owner",
+    command(s, { type: "receiveTopUp", transferId: "topup", date: today }),
+    today,
+  );
+  s = await store.execute(
+    "owner",
+    command(s, {
+      type: "settleCreditCard",
+      settlementId: "settlement",
+      cardId: "card",
+      dueDate: "2026-12-15",
+      date: "2026-12-15",
+      amountCents: 1000,
+    }),
+    "2026-12-15",
+  );
+  const loaded = await store.load("owner", "space");
+  expect(loaded.creditCards).toHaveLength(1);
+  expect(loaded.cardPurchases).toHaveLength(2);
+  expect(loaded.cardSettlements).toHaveLength(1);
+  expect(loaded.topUpRules).toHaveLength(1);
+  expect(loaded.topUpTransfers[0]?.status).toBe("received");
+  expect(accountBalanceCents(loaded, "mps")).toBe(7000);
+  expect(accountBalanceCents(loaded, "sat")).toBe(2000);
+  const feed = await store.movements("owner", { workspaceId: "space", accountId: "sat" });
+  expect(feed.items).toHaveLength(1);
+});
+
+it("ricarica separatamente i due periodi iniziali della carta", async () => {
+  const { store, s: initial } = await setup();
+  const op = command(initial, {
+    type: "saveCreditCard",
+    card: {
+      id: "two-periods",
+      name: "Carta",
+      accountId: "mps",
+      closingDay: 31,
+      paymentDay: 15,
+      active: true,
+    },
+    openingDebt: null,
+    openingDebts: [
+      { id: "closed", period: "closed", amountCents: 2000, dueDate: "2026-12-15" },
+      { id: "current", period: "current", amountCents: 1000, dueDate: "2027-01-15" },
+    ],
+  });
+  await store.execute("owner", op, today);
+  await store.execute("owner", op, today);
+  const loaded = await store.load("owner", "space");
+  expect(loaded.cardPurchases.map((p) => [p.openingPeriod, p.amountCents, p.dueDate])).toEqual([
+    ["closed", 2000, "2026-12-15"],
+    ["current", 1000, "2027-01-15"],
+  ]);
+});
+
+it("salva quote automatiche e avanzamento insieme, senza scritture per aggiornamenti vuoti", async () => {
+  const { store, io, s: initial } = await setup();
+  let s = await store.execute(
+    "owner",
+    command(initial, {
+      type: "createFund",
+      fund: {
+        id: "scheduled-fund",
+        name: "Gas",
+        role: "operativo",
+        targetCents: 0,
+        targetDate: null,
+      },
+      contributionPlan: {
+        id: "scheduled-rule",
+        amountCents: 3500,
+        frequency: "monthly",
+        firstDate: "2026-12-05",
+      },
+    }),
+    today,
+  );
+  s = await store.execute("owner", command(s, { type: "completeSetup" }), today);
+  const input = command(s, { type: "accrueFundContributions" });
+  const writes = io.writes.length;
+  const beforeDue = await store.execute("owner", input, "2026-12-04");
+  expect(beforeDue.version).toBe(s.version);
+  expect(io.writes.length).toBe(writes);
+  s = await store.execute("owner", input, "2026-12-09");
+  const loaded = await store.load("owner", "space");
+  expect(loaded.fundContributionRules[0]?.throughDate).toBe("2026-12-05");
+  expect(loaded.fundEntries[0]).toMatchObject({
+    amountCents: 3500,
+    date: "2026-12-09",
+    scheduledDate: "2026-12-05",
+  });
+  expect(accountBalanceCents(loaded, "mps")).toBe(10000);
+  expect(persistentFundBalanceCents(loaded, "scheduled-fund")).toBe(3500);
+  const transaction = io.writes.at(-1)?.TransactItems ?? [];
+  expect(
+    transaction.some((w) => String(w.Put?.Item?.["sk"]).startsWith("D#fundContributionRules#")),
+  ).toBe(true);
+  expect(transaction.some((w) => String(w.Put?.Item?.["sk"]).startsWith("D#fundEntries#"))).toBe(
+    true,
+  );
+  const count = io.writes.length;
+  await store.execute("owner", input, "2026-12-09");
+  await store.execute("owner", command(s, { type: "accrueFundContributions" }), "2026-12-09");
+  expect(io.writes.length).toBe(count);
+});
+it("un solo dispositivo accantona la quota sulla stessa versione", async () => {
+  const { store, s: initial } = await setup();
+  let s = await store.execute(
+    "owner",
+    command(initial, {
+      type: "createFund",
+      fund: { id: "race-fund", name: "Gas", role: "operativo", targetCents: 0, targetDate: null },
+      contributionPlan: {
+        id: "race-rule",
+        amountCents: 3500,
+        frequency: "weekly",
+        firstDate: "2026-12-05",
+      },
+    }),
+    today,
+  );
+  s = await store.execute("owner", command(s, { type: "completeSetup" }), today);
+  const result = await Promise.allSettled([
+    store.execute(
+      "owner",
+      command(s, { type: "accrueFundContributions" }, "device-a"),
+      "2026-12-09",
+    ),
+    store.execute(
+      "owner",
+      command(s, { type: "accrueFundContributions" }, "device-b"),
+      "2026-12-09",
+    ),
+  ]);
+  expect(result.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  const loaded = await store.load("owner", "space");
+  expect(loaded.fundEntries).toHaveLength(1);
+  expect(persistentFundBalanceCents(loaded, "race-fund")).toBe(3500);
+});

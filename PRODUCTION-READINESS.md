@@ -33,3 +33,11 @@ L’utente ha autorizzato temporaneamente, per questo progetto, di bypassare il 
 ## Primo tentativo Amplify
 
 App d17bj6ya3xm1rh creata dall’utente in eu-west-1. Il primo job si è fermato su npm ci perché il progetto versiona bun.lock e non package-lock.json. Corretta la pipeline per usare Bun con frozen lockfile e rendere Bun disponibile anche durante pipeline-deploy. L’app è stata creata come WEB: il pacchetto SSR richiede WEB_COMPUTE. Prima di rilanciare occorre allineare anche il buildSpec eventualmente salvato nella console, che può prevalere sul file del repository.
+
+## Aggiornamento preparato — 9 dicembre 2026
+
+Modifiche locali da pubblicare nel prossimo deploy: carte a saldo con due periodi iniziali distinti, reintegri periodici, riepiloghi di carte e finanziamenti, quota automatica settimanale/mensile dei salvadanai e favicon Quadra. La quota è configurabile nel primo utilizzo o dopo l’apertura. Il calcolo autorevole avviene nel backend e conserva copertura per gruppo, data effettiva e scadenza, idempotenza e versionamento. Nessun processo giornaliero AWS o nuova risorsa infrastrutturale viene introdotto.
+
+Verifica locale: 185 test superati; TypeScript e build AWS_BRANCH=main riusciti; lint zero errori e otto avvisi Fast Refresh preesistenti. Coperti arretrati, copertura insufficiente, gruppi separati, debito carta, prelievi prenotati, cambio giorno, ritorno nell’app, due dispositivi, risposte incerte e assenza di scritture negli aggiornamenti vuoti. Verificati nel browser i campi della quota e i riferimenti alle nuove icone, senza salvare dati di prova; assente overflow orizzontale nella finestra osservata.
+
+Backend di sviluppo quadra-dev aggiornato con successo, solo funzione finanziaria. Produzione non aggiornata da questo giro. Prima dell’uso in produzione occorre pubblicare client e funzione insieme e ricaricare il frontend. Le verifiche automatiche usano storage simulato: il prossimo controllo dell’utente può configurare una quota nel proprio ambiente di test. Le quote non vengono applicate durante il setup; modificare o disattivare un piano annulla quelle ancora da accantonare del piano precedente mantenendo il ledger già scritto.

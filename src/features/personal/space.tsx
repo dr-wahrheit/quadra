@@ -1,8 +1,12 @@
+import { useFundAccrual } from "./use-fund-accrual";
+import { FundContributionFields, FundContributionLine } from "./fund-contributions";
+import { readContributionPlan } from "./contribution-plan";
+import { PaymentSettings, CreditCardSummary, LiabilitySummary } from "./payment-tools";
 import { AccountIcon } from "./account-icon";
 import { AccountColorField } from "./account-color";
 import { accountColorStyle } from "./account-color-style";
 import { PersonalOperations } from "./operations";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   LogOut,
   RefreshCw,
@@ -299,7 +303,9 @@ function Workspace({ user, onExit }: { user: User; onExit: () => Promise<void> }
       mounted.current = false;
     };
   }, [user.userId]);
-  async function refresh() {
+  const refresh = useCallback(async () => {
+    if (lock.current) return;
+    lock.current = true;
     setError("");
     setBusy(true);
     try {
@@ -308,36 +314,41 @@ function Workspace({ user, onExit }: { user: User; onExit: () => Promise<void> }
     } catch (e) {
       if (mounted.current) setError(e instanceof Error ? e.message : "Caricamento non riuscito.");
     } finally {
-      if (mounted.current) setBusy(false);
-    }
-  }
-  async function execute(command: FinanceCommand) {
-    if (lock.current) return false;
-    lock.current = true;
-    setBusy(true);
-    setError("");
-    try {
-      commandQueue(user.userId).write(command);
-      setPending(command);
-      const next = await savePersonal(user.userId, command);
-      commandQueue(user.userId).clear();
-      if (mounted.current) {
-        setState(next);
-        setPending(null);
-      }
-      return true;
-    } catch (e) {
-      if (e instanceof PersonalApiError && !e.uncertain) {
-        commandQueue(user.userId).clear();
-        if (mounted.current) setPending(null);
-      }
-      if (mounted.current) setError(e instanceof Error ? e.message : "Salvataggio non riuscito.");
-      return false;
-    } finally {
       lock.current = false;
       if (mounted.current) setBusy(false);
     }
-  }
+  }, [user.userId]);
+  const execute = useCallback(
+    async (command: FinanceCommand) => {
+      if (lock.current) return false;
+      lock.current = true;
+      setBusy(true);
+      setError("");
+      try {
+        commandQueue(user.userId).write(command);
+        setPending(command);
+        const next = await savePersonal(user.userId, command);
+        commandQueue(user.userId).clear();
+        if (mounted.current) {
+          setState(next);
+          setPending(null);
+        }
+        return true;
+      } catch (e) {
+        if (e instanceof PersonalApiError && !e.uncertain) {
+          commandQueue(user.userId).clear();
+          if (mounted.current) setPending(null);
+        }
+        if (mounted.current) setError(e instanceof Error ? e.message : "Salvataggio non riuscito.");
+        return false;
+      } finally {
+        lock.current = false;
+        if (mounted.current) setBusy(false);
+      }
+    },
+    [user.userId],
+  );
+  useFundAccrual({ state, loading, busy, pending, lock, owner: user.userId, execute, refresh });
   async function send(operation: FinanceCommand["operation"]) {
     if (!state || pending || lock.current) return false;
     const command = {
@@ -575,7 +586,10 @@ function Setup({
       </nav>
       <fieldset disabled={disabled} className="setup-editor" aria-label="Dati configurazione">
         {step === 0 ? (
-          <AccountSetup key={state.startDate} state={state} send={send} disabled={disabled} />
+          <>
+            <AccountSetup key={state.startDate} state={state} send={send} disabled={disabled} />
+            <PaymentSettings state={state} send={send} disabled={disabled} />
+          </>
         ) : step === 1 ? (
           <FundSetup key={state.startDate} state={state} send={send} disabled={disabled} />
         ) : step === 2 ? (
@@ -836,6 +850,8 @@ function FundSetup({ state, send, disabled }: SetupProps) {
   const active = state.funds.filter((f) => !f.archived);
   const edited = active.find((f) => f.id === editing);
   const removed = active.find((f) => f.id === removing);
+  const plan = (state.fundContributionRules ?? []).find((r) => r.active && r.fundId === edited?.id);
+  const [planRevision, setPlanRevision] = useState(0);
   return (
     <section className="account-page-summary">
       <h2>I tuoi salvadanai</h2>
@@ -845,7 +861,10 @@ function FundSetup({ state, send, disabled }: SetupProps) {
         {active.map((f) => (
           <li key={f.id}>
             <PiggyBank size={16} aria-hidden="true" className="setup-item-icon" />
-            <span className="setup-item-name">{f.name}</span>
+            <div className="setup-item-name">
+              {f.name}
+              <FundContributionLine state={state} fundId={f.id} />
+            </div>
             <strong>{euro(persistentFundBalanceCents(state, f.id) / 100, 2)}</strong>
             <div className="setup-account-actions">
               <Button
@@ -909,6 +928,7 @@ function FundSetup({ state, send, disabled }: SetupProps) {
       <h3 className="mt-5">{edited ? `Modifica ${edited.name}` : "Aggiungi un salvadanaio"}</h3>
       <form
         key={edited?.id ?? "new-fund"}
+        onReset={() => setPlanRevision((value) => value + 1)}
         className="dialog-form"
         onSubmit={async (e) => {
           e.preventDefault();
@@ -933,10 +953,12 @@ function FundSetup({ state, send, disabled }: SetupProps) {
                   fund,
                   openingAmountCents: openingCents,
                   openingEntryId: crypto.randomUUID(),
+                  contributionPlan: readContributionPlan(d, plan),
                 }
               : {
                   type: "createFund",
                   fund,
+                  contributionPlan: readContributionPlan(d, plan),
                   ...(openingCents > 0
                     ? {
                         openingEntry: {
@@ -985,6 +1007,15 @@ function FundSetup({ state, send, disabled }: SetupProps) {
             parti da zero.
           </span>
         </label>
+        <FundContributionFields
+          key={`${edited?.id ?? "new"}:${planRevision}`}
+          plan={plan}
+          minDate={state.startDate}
+        />
+        <p className="form-help">
+          Le quote automatiche iniziano dopo la conferma della configurazione. Il saldo iniziale
+          comprende solo quanto hai già accantonato.
+        </p>
         <div className="form-two">
           <label className="field">
             Obiettivo (€)
@@ -1109,7 +1140,14 @@ function CommitmentSetup({
             ) : (
               <Repeat2 className="setup-item-icon" size={18} aria-hidden="true" />
             )}
-            <span className="setup-item-name">{item.description}</span>
+            <span className="setup-item-name">
+              {item.description}
+              {"firstDate" in item && (
+                <span className="form-help block">
+                  Il {Number(item.firstDate.slice(8, 10))} di ogni mese
+                </span>
+              )}
+            </span>
             <strong>
               {"installments" in item
                 ? `${item.installments.length} rate`
@@ -1405,12 +1443,19 @@ function PersonalSummary({ state }: { state: PersistentWorkspace }) {
         <section className="personal-free">
           <span>Libero per le spese</span>
           <strong className="amount">{euro(t.operatingFreeCents / 100, 2)}</strong>
-          <p>Salvadanai, rate e ricorrenze scoperte dei prossimi 30 giorni già considerati.</p>
+          <p>
+            Salvadanai, acquisti carta, rate residue e ricorrenze scoperte dei prossimi 30 giorni
+            già considerati.
+          </p>
         </section>
         <section className="account-page-summary">
           <span>Patrimonio netto</span>
           <strong className="amount text-3xl block my-3">{euro(t.netWorthCents / 100, 2)}</strong>
           <p>Debito residuo {euro(t.debtCents / 100, 2)}</p>
+          <p className="form-help">
+            Carte {euro(t.cardDebtCents / 100, 2)} · Finanziamenti{" "}
+            {euro(t.installmentDebtCents / 100, 2)}
+          </p>
         </section>
       </div>
       <div className="accounts-grid mt-5">
@@ -1432,6 +1477,12 @@ function PersonalSummary({ state }: { state: PersistentWorkspace }) {
         L’accessibilità descrive quando puoi prelevare il denaro, compreso quello già impegnato. Il
         libero per le spese esclude la riserva.
       </p>
+      {t.topUpInTransitCents > 0 && (
+        <p className="form-help">
+          Ricariche in viaggio: {euro(t.topUpInTransitCents / 100, 2)}. Incluse nel patrimonio,
+          ancora escluse dal saldo accessibile sui conti.
+        </p>
+      )}
       <h3 className="mt-6 mb-3">I tuoi conti</h3>
       <div className="accounts-grid">
         {state.accounts
@@ -1451,13 +1502,19 @@ function PersonalSummary({ state }: { state: PersistentWorkspace }) {
             </article>
           ))}
       </div>
+      <CreditCardSummary state={state} />
+      <LiabilitySummary state={state} />
       <h3 className="mt-6">Salvadanai</h3>
       <ul className="personal-items">
         {state.funds
           .filter((f) => !f.archived)
           .map((f) => (
             <li key={f.id}>
-              {f.name}
+              <PiggyBank size={20} className="summary-fund-icon" aria-hidden="true" />
+              <div className="payment-item-main">
+                {f.name}
+                <FundContributionLine state={state} fundId={f.id} />
+              </div>
               <strong>{euro(persistentFundBalanceCents(state, f.id) / 100, 2)}</strong>
             </li>
           ))}

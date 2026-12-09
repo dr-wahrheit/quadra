@@ -42,6 +42,21 @@ const fundInputSchema = z
   })
   .strict();
 export const fundSchema = fundInputSchema.extend({ archived: z.boolean().default(false) });
+const contributionPlanSchema = z
+  .object({
+    id,
+    amountCents: centsSchema.positive(),
+    frequency: z.enum(["weekly", "monthly"]),
+    firstDate: dateSchema,
+  })
+  .strict();
+const contributionRuleSchema = contributionPlanSchema.extend({
+  fundId: id,
+  active: z.boolean(),
+  createdDate: dateSchema,
+  createdVersion: z.number().int().nonnegative(),
+  throughDate: dateSchema.nullable(),
+});
 const openingEntrySchema = z
   .object({
     id,
@@ -82,6 +97,74 @@ export const recurringSchema = z
     frequency: z.literal("monthly"),
   })
   .strict();
+export const creditCardSchema = z
+  .object({
+    id,
+    name: z.string().trim().min(1).max(120),
+    accountId: id,
+    closingDay: z.number().int().min(1).max(31),
+    paymentDay: z.number().int().min(1).max(31),
+    active: z.boolean(),
+  })
+  .strict();
+export const topUpRuleSchema = z
+  .object({
+    id,
+    name: z.string().trim().min(1).max(120),
+    accountId: id,
+    destinationId: id,
+    targetCents: centsSchema.positive(),
+    minimumCents: centsSchema.positive(),
+    firstDate: dateSchema,
+    frequency: z.enum(["weekly", "monthly"]),
+    active: z.boolean(),
+  })
+  .strict();
+const cardPurchaseSchema = z
+  .object({
+    id,
+    cardId: id,
+    date: dateSchema,
+    description: z.string().trim().min(1).max(200),
+    amountCents: centsSchema.positive(),
+    fundId: id.nullable(),
+    closingDate: dateSchema,
+    dueDate: dateSchema,
+    recurringId: id.nullable(),
+    occurrenceDate: dateSchema.nullable(),
+    origin: z.enum(["purchase", "opening"]),
+    openingPeriod: z.enum(["closed", "current"]).optional(),
+    voidedAt: dateSchema.nullable(),
+    voidReason: z.string().trim().min(1).max(500).nullable(),
+  })
+  .strict();
+const cardSettlementSchema = z
+  .object({
+    id,
+    cardId: id,
+    accountId: id,
+    date: dateSchema,
+    dueDate: dateSchema,
+    amountCents: centsSchema.positive(),
+    purchaseIds: z.array(id).min(1),
+    voidedAt: dateSchema.nullable(),
+    voidReason: z.string().trim().min(1).max(500).nullable(),
+  })
+  .strict();
+const topUpTransferSchema = z
+  .object({
+    id,
+    ruleId: id,
+    occurrenceDate: dateSchema,
+    accountId: id,
+    destinationId: id,
+    amountCents: centsSchema.positive(),
+    sentDate: dateSchema,
+    receivedDate: dateSchema.nullable(),
+    status: z.enum(["in_transit", "received", "voided"]),
+    voidReason: z.string().trim().min(1).max(500).nullable(),
+  })
+  .strict();
 const movementSchema = z
   .object({
     id,
@@ -111,6 +194,12 @@ export const workspaceSchema = z
     liabilities: z.array(liabilitySchema).default([]),
     recurringRules: z.array(recurringSchema).default([]),
     movements: z.array(movementSchema).default([]),
+    creditCards: z.array(creditCardSchema).default([]),
+    cardPurchases: z.array(cardPurchaseSchema).default([]),
+    cardSettlements: z.array(cardSettlementSchema).default([]),
+    topUpRules: z.array(topUpRuleSchema).default([]),
+    fundContributionRules: z.array(contributionRuleSchema).default([]),
+    topUpTransfers: z.array(topUpTransferSchema).default([]),
     fundEntries: z
       .array(
         z
@@ -121,6 +210,8 @@ export const workspaceSchema = z
             date: dateSchema,
             amountCents: centsSchema.refine((n) => n !== 0),
             kind: z.enum(["use", "allocation", "release", "reversal"]),
+            contributionRuleId: id.optional(),
+            scheduledDate: dateSchema.optional(),
           })
           .strict(),
       )
@@ -191,6 +282,7 @@ export const setupCommandSchema = z
           type: z.literal("createFund"),
           fund: fundInputSchema,
           openingEntry: openingEntrySchema.optional(),
+          contributionPlan: contributionPlanSchema.nullable().optional(),
         })
         .strict(),
       z
@@ -199,6 +291,7 @@ export const setupCommandSchema = z
           fund: fundInputSchema,
           openingAmountCents: centsSchema.nonnegative(),
           openingEntryId: id,
+          contributionPlan: contributionPlanSchema.nullable().optional(),
         })
         .strict(),
       z.object({ type: z.literal("removeSetupFund"), fundId: id }).strict(),
@@ -238,6 +331,98 @@ function canonical(value: unknown): string {
 export const financeCommandSchema = setupCommandSchema.extend({
   operation: z.discriminatedUnion("type", [
     ...setupCommandSchema.shape.operation.options,
+    z
+      .object({
+        type: z.literal("setFundContribution"),
+        fundId: id,
+        plan: contributionPlanSchema.nullable(),
+      })
+      .strict(),
+    z.object({ type: z.literal("accrueFundContributions") }).strict(),
+    z
+      .object({
+        type: z.literal("saveCreditCard"),
+        card: creditCardSchema,
+        openingDebt: z
+          .object({ id, amountCents: centsSchema.positive(), dueDate: dateSchema })
+          .strict()
+          .nullable(),
+        openingDebts: z
+          .array(
+            z
+              .object({
+                id,
+                amountCents: centsSchema.positive(),
+                dueDate: dateSchema,
+                period: z.enum(["closed", "current"]),
+              })
+              .strict(),
+          )
+          .max(2)
+          .optional(),
+      })
+      .strict(),
+    z.object({ type: z.literal("saveTopUpRule"), rule: topUpRuleSchema }).strict(),
+    z
+      .object({
+        type: z.literal("recordCardPurchase"),
+        purchase: z
+          .object({
+            id,
+            cardId: id,
+            date: dateSchema,
+            description: z.string().trim().min(1).max(200),
+            amountCents: centsSchema.positive(),
+            fundId: id.nullable(),
+            recurringId: id.nullable(),
+            occurrenceDate: dateSchema.nullable(),
+          })
+          .strict(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("settleCreditCard"),
+        settlementId: id,
+        cardId: id,
+        dueDate: dateSchema,
+        date: dateSchema,
+        amountCents: centsSchema.positive(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("voidCardPurchase"),
+        purchaseId: id,
+        reason: z.string().trim().min(1).max(500),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("voidCardSettlement"),
+        settlementId: id,
+        reason: z.string().trim().min(1).max(500),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("startTopUp"),
+        transferId: id,
+        ruleId: id,
+        occurrenceDate: dateSchema,
+        date: dateSchema,
+        amountCents: centsSchema.positive(),
+        received: z.boolean(),
+      })
+      .strict(),
+    z.object({ type: z.literal("receiveTopUp"), transferId: id, date: dateSchema }).strict(),
+    z
+      .object({
+        type: z.literal("voidTopUp"),
+        transferId: id,
+        reason: z.string().trim().min(1).max(500),
+      })
+      .strict(),
     z.object({ type: z.literal("recordMovement"), movement: movementSchema }).strict(),
     z
       .object({
@@ -312,7 +497,21 @@ export function accountBalanceCents(state: PersistentWorkspace, accountId: strin
           ? BigInt(m.kind === "income" ? m.amountCents : -m.amountCents)
           : 0n) +
         (m.destinationId === accountId ? BigInt(m.amountCents) : 0n),
-      BigInt(account.openingBalanceCents) +
+      BigInt(account.openingBalanceCents) -
+        state.cardSettlements
+          .filter((t) => t.accountId === accountId && !t.voidedAt)
+          .reduce((sum, t) => sum + BigInt(t.amountCents), 0n) +
+        state.topUpTransfers
+          .filter((t) => t.status !== "voided")
+          .reduce(
+            (sum, t) =>
+              sum -
+              (t.accountId === accountId ? BigInt(t.amountCents) : 0n) +
+              (t.destinationId === accountId && t.status === "received"
+                ? BigInt(t.amountCents)
+                : 0n),
+            0n,
+          ) +
         state.snapshots
           .filter((s) => s.accountId === accountId)
           .reduce((sum, s) => sum + BigInt(s.observedCents) - BigInt(s.registeredCents), 0n) +
@@ -387,6 +586,312 @@ export function recurringDates(firstDate: string, from: string, to: string): str
   }
   return dates;
 }
+export function creditCardCycle(
+  card: Pick<z.infer<typeof creditCardSchema>, "closingDay" | "paymentDay">,
+  date: string,
+) {
+  dateSchema.parse(date);
+  let closingDate = monthlyDate(
+    `${date.slice(0, 7)}-${String(card.closingDay).padStart(2, "0")}`,
+    0,
+  );
+  if (date > closingDate)
+    closingDate = monthlyDate(`${date.slice(0, 7)}-${String(card.closingDay).padStart(2, "0")}`, 1);
+  const dueDate = monthlyDate(
+    `${closingDate.slice(0, 7)}-${String(card.paymentDay).padStart(2, "0")}`,
+    1,
+  );
+  return { closingDate: dateSchema.parse(closingDate), dueDate: dateSchema.parse(dueDate) };
+}
+export function pendingCardPurchases(state: PersistentWorkspace) {
+  const paid = new Set(
+    state.cardSettlements.filter((s) => !s.voidedAt).flatMap((s) => s.purchaseIds),
+  );
+  return state.cardPurchases.filter((p) => !p.voidedAt && !paid.has(p.id));
+}
+export function creditCardStatements(state: PersistentWorkspace) {
+  const result = new Map<
+    string,
+    {
+      cardId: string;
+      accountId: string;
+      dueDate: string;
+      closingDate: string;
+      amountCents: number;
+      purchaseIds: string[];
+    }
+  >();
+  for (const p of pendingCardPurchases(state)) {
+    const card = state.creditCards.find((c) => c.id === p.cardId);
+    if (!card) throw new Error("Carta non trovata");
+    const key = `${p.cardId}:${p.dueDate}`;
+    const group = result.get(key) ?? {
+      cardId: p.cardId,
+      accountId: card.accountId,
+      dueDate: p.dueDate,
+      closingDate: p.closingDate,
+      amountCents: 0,
+      purchaseIds: [],
+    };
+    group.amountCents = safeNumber(BigInt(group.amountCents) + BigInt(p.amountCents));
+    group.purchaseIds.push(p.id);
+    if (p.closingDate > group.closingDate) group.closingDate = p.closingDate;
+    result.set(key, group);
+  }
+  return [...result.values()].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+}
+export function nextFundContributionDate(
+  rule: PersistentWorkspace["fundContributionRules"][number],
+): string {
+  if (!rule.throughDate) return rule.firstDate;
+  if (rule.frequency === "monthly") {
+    const offset =
+      (Number(rule.throughDate.slice(0, 4)) - Number(rule.firstDate.slice(0, 4))) * 12 +
+      Number(rule.throughDate.slice(5, 7)) -
+      Number(rule.firstDate.slice(5, 7)) +
+      1;
+    return dateSchema.parse(monthlyDate(rule.firstDate, offset));
+  }
+  const date = new Date(`${rule.throughDate}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + 7);
+  return dateSchema.parse(date.toISOString().slice(0, 10));
+}
+export function fundContributionStatus(state: PersistentWorkspace, today: string) {
+  dateSchema.parse(today);
+  return (state.fundContributionRules ?? [])
+    .filter((r) => r.active && state.funds.some((f) => f.id === r.fundId && !f.archived))
+    .map((rule) => {
+      const nextDate = nextFundContributionDate(rule);
+      let pendingCount = 0;
+      if (nextDate <= today) {
+        if (rule.frequency === "weekly")
+          pendingCount =
+            Math.floor(
+              (Date.parse(`${today}T12:00:00Z`) - Date.parse(`${nextDate}T12:00:00Z`)) / 604800000,
+            ) + 1;
+        else {
+          const offset =
+            (Number(today.slice(0, 4)) - Number(rule.firstDate.slice(0, 4))) * 12 +
+            Number(today.slice(5, 7)) -
+            Number(rule.firstDate.slice(5, 7));
+          const firstOffset =
+            (Number(nextDate.slice(0, 4)) - Number(rule.firstDate.slice(0, 4))) * 12 +
+            Number(nextDate.slice(5, 7)) -
+            Number(rule.firstDate.slice(5, 7));
+          pendingCount =
+            offset - firstOffset + 1 - (monthlyDate(rule.firstDate, offset) > today ? 1 : 0);
+        }
+      }
+      return { rule, nextDate, pendingCount };
+    });
+}
+export function hasFundContributionsToAccrue(state: PersistentWorkspace, today: string): boolean {
+  if (state.onboarding !== "complete") return false;
+  const available = persistentAvailability(state, today);
+  return fundContributionStatus(state, today).some(({ rule, pendingCount }) => {
+    const fund = state.funds.find((f) => f.id === rule.fundId)!;
+    return (
+      pendingCount > 0 &&
+      (fund.role === "operativo" ? available.operatingFreeCents : available.reserveFreeCents) >=
+        rule.amountCents
+    );
+  });
+}
+function configureFundContribution(
+  state: PersistentWorkspace,
+  fundId: string,
+  plan: z.infer<typeof contributionPlanSchema> | null,
+  today: string,
+) {
+  if (!state.funds.some((f) => f.id === fundId && !f.archived))
+    throw new Error("Salvadanaio non trovato");
+  const current = state.fundContributionRules.find((r) => r.fundId === fundId && r.active);
+  if (
+    plan &&
+    current?.id === plan.id &&
+    current.amountCents === plan.amountCents &&
+    current.frequency === plan.frequency &&
+    current.firstDate === plan.firstDate
+  )
+    return;
+  if (plan) {
+    if (state.fundContributionRules.some((r) => r.id === plan.id))
+      throw new Error("Per modificare una quota crea un nuovo piano");
+    if (plan.firstDate < (state.onboarding === "draft" ? state.startDate : today))
+      throw new Error("La prima quota del nuovo piano non può precedere la data consentita");
+  }
+  for (const rule of state.fundContributionRules.filter((r) => r.fundId === fundId && r.active))
+    rule.active = false;
+  if (plan)
+    state.fundContributionRules.push({
+      ...plan,
+      fundId,
+      active: true,
+      createdDate: today,
+      createdVersion: state.version,
+      throughDate: null,
+    });
+}
+function accrueFundContributions(state: PersistentWorkspace, today: string): number {
+  if (state.onboarding !== "complete") return 0;
+  let count = 0;
+  const entries = new Set(state.fundEntries.map((e) => e.id));
+  while (count < 25) {
+    const available = persistentAvailability(state, today);
+    const candidates = fundContributionStatus(state, today)
+      .filter(({ rule, pendingCount }) => {
+        const fund = state.funds.find((f) => f.id === rule.fundId)!;
+        return (
+          pendingCount > 0 &&
+          (fund.role === "operativo" ? available.operatingFreeCents : available.reserveFreeCents) >=
+            rule.amountCents
+        );
+      })
+      .sort(
+        (a, b) =>
+          a.nextDate.localeCompare(b.nextDate) ||
+          a.rule.createdVersion - b.rule.createdVersion ||
+          a.rule.id.localeCompare(b.rule.id),
+      );
+    const candidate = candidates[0];
+    if (!candidate) break;
+    const { rule, nextDate } = candidate;
+    const entryId = `auto:${rule.id}:${nextDate}`;
+    if (entries.has(entryId))
+      throw new Error("Quota automatica già registrata: ricarica lo spazio");
+    state.fundEntries.push({
+      id: entryId,
+      fundId: rule.fundId,
+      movementId: null,
+      amountCents: rule.amountCents,
+      date: today,
+      kind: "allocation",
+      contributionRuleId: rule.id,
+      scheduledDate: nextDate,
+    });
+    entries.add(entryId);
+    rule.throughDate = nextDate;
+    count += 1;
+  }
+  return count;
+}
+
+export function liabilityBalances(state: PersistentWorkspace) {
+  const paid = new Set(
+    activeMovements(state)
+      .map((m) => m.installmentId)
+      .filter((id): id is string => id !== null),
+  );
+  return state.liabilities.map((liability) => {
+    const installments = [...liability.installments]
+      .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.id.localeCompare(b.id))
+      .map((installment) => ({ ...installment, paid: paid.has(installment.id) }));
+    const remaining = installments.filter((i) => !i.paid);
+    return {
+      liability,
+      installments,
+      remainingCount: remaining.length,
+      next: remaining[0] ?? null,
+      outstandingCents: safeNumber(remaining.reduce((sum, i) => sum + BigInt(i.amountCents), 0n)),
+    };
+  });
+}
+export function creditCardBalances(state: PersistentWorkspace) {
+  const statements = creditCardStatements(state);
+  return state.creditCards.map((card) => {
+    const pending = statements.filter((s) => s.cardId === card.id);
+    return {
+      card,
+      statements: pending,
+      unpaidCents: safeNumber(pending.reduce((sum, s) => sum + BigInt(s.amountCents), 0n)),
+    };
+  });
+}
+function topUpDates(rule: z.infer<typeof topUpRuleSchema>, today: string) {
+  if (today < rule.firstDate) return { latest: null, next: rule.firstDate };
+  if (rule.frequency === "monthly") {
+    const offset =
+      (Number(today.slice(0, 4)) - Number(rule.firstDate.slice(0, 4))) * 12 +
+      Number(today.slice(5, 7)) -
+      Number(rule.firstDate.slice(5, 7));
+    const candidate = monthlyDate(rule.firstDate, offset);
+    const index = candidate > today ? offset - 1 : offset;
+    return {
+      latest: index >= 0 ? monthlyDate(rule.firstDate, index) : null,
+      next: monthlyDate(rule.firstDate, index + 1),
+    };
+  }
+  const days = Math.floor(
+    (Date.parse(`${today}T12:00:00Z`) - Date.parse(`${rule.firstDate}T12:00:00Z`)) / 86400000,
+  );
+  const latest = new Date(`${rule.firstDate}T12:00:00Z`);
+  latest.setUTCDate(latest.getUTCDate() + Math.floor(days / 7) * 7);
+  const next = new Date(latest);
+  next.setUTCDate(next.getUTCDate() + 7);
+  return { latest: latest.toISOString().slice(0, 10), next: next.toISOString().slice(0, 10) };
+}
+export function topUpPreview(
+  state: PersistentWorkspace,
+  rule: z.infer<typeof topUpRuleSchema>,
+  today: string,
+) {
+  dateSchema.parse(today);
+  const dates = topUpDates(rule, today);
+  const processed =
+    dates.latest &&
+    state.topUpTransfers.some(
+      (t) => t.ruleId === rule.id && t.occurrenceDate === dates.latest && t.status !== "voided",
+    );
+  const occurrenceDate = dates.latest && !processed ? dates.latest : dates.next;
+  const inTransit = state.topUpTransfers
+    .filter((t) => t.destinationId === rule.destinationId && t.status === "in_transit")
+    .reduce((s, t) => s + BigInt(t.amountCents), 0n);
+  const deficit =
+    BigInt(rule.targetCents) - BigInt(accountBalanceCents(state, rule.destinationId)) - inTransit;
+  return {
+    ruleId: rule.id,
+    occurrenceDate,
+    amountCents: rule.active && deficit >= BigInt(rule.minimumCents) ? safeNumber(deficit) : 0,
+  };
+}
+export function paymentAccountForecast(state: PersistentWorkspace, today: string) {
+  dateSchema.parse(today);
+  const end = new Date(`${today}T12:00:00Z`);
+  end.setUTCDate(end.getUTCDate() + 29);
+  const until = end.toISOString().slice(0, 10);
+  const totals = new Map<string, bigint>();
+  const add = (id: string, value: number) => totals.set(id, (totals.get(id) ?? 0n) + BigInt(value));
+  const movements = activeMovements(state);
+  for (const statement of creditCardStatements(state))
+    if (statement.dueDate <= until) add(statement.accountId, statement.amountCents);
+  for (const rule of state.topUpRules.filter((r) => r.active)) {
+    const p = topUpPreview(state, rule, today);
+    if (p.occurrenceDate <= until) add(rule.accountId, p.amountCents);
+  }
+  for (const installment of state.liabilities.flatMap((l) => l.installments))
+    if (installment.dueDate <= until && !movements.some((m) => m.installmentId === installment.id))
+      add(installment.accountId, installment.amountCents);
+  for (const rule of state.recurringRules)
+    for (const occurrence of recurringDates(rule.firstDate, today, until))
+      if (
+        !movements.some((m) => m.recurringId === rule.id && m.occurrenceDate === occurrence) &&
+        !state.cardPurchases.some(
+          (p) => !p.voidedAt && p.recurringId === rule.id && p.occurrenceDate === occurrence,
+        )
+      )
+        add(rule.accountId, rule.amountCents);
+  return [...totals]
+    .filter(([, amount]) => amount > 0n)
+    .map(([accountId, amount]) => {
+      const balanceCents = accountBalanceCents(state, accountId);
+      return {
+        accountId,
+        balanceCents,
+        outflowCents: safeNumber(amount),
+        projectedCents: safeNumber(BigInt(balanceCents) - amount),
+      };
+    });
+}
 // All remaining installments are committed. Only uncovered recurring expenses in
 // the next 30 calendar days are committed. Allocate shared fund coverage once,
 // chronologically, including installment reservations before recurring expenses.
@@ -413,7 +918,11 @@ export function persistentAvailability(state: PersistentWorkspace, today: string
   const recurring = state.recurringRules.flatMap((rule) =>
     recurringDates(rule.firstDate, today, end.toISOString().slice(0, 10))
       .filter(
-        (date) => !movements.some((m) => m.recurringId === rule.id && m.occurrenceDate === date),
+        (date) =>
+          !movements.some((m) => m.recurringId === rule.id && m.occurrenceDate === date) &&
+          !state.cardPurchases.some(
+            (p) => !p.voidedAt && p.recurringId === rule.id && p.occurrenceDate === date,
+          ),
       )
       .map((date) => ({ ...rule, dueDate: date })),
   );
@@ -435,12 +944,22 @@ export function persistentAvailability(state: PersistentWorkspace, today: string
   const holds = state.reserveTransfers
     .filter((t) => t.status === "requested" || t.status === "in_transit")
     .reduce((sum, t) => sum + BigInt(t.amountCents), 0n);
-  const debt = installments.reduce((s, i) => s + BigInt(i.amountCents), 0n);
+  const cardDebt = pendingCardPurchases(state).reduce((sum, p) => sum + BigInt(p.amountCents), 0n);
+  uncovered.operativo += cardDebt;
+  const topUpTransit = state.topUpTransfers
+    .filter((t) => t.status === "in_transit")
+    .reduce((sum, t) => sum + BigInt(t.amountCents), 0n);
+  assets.operativo += topUpTransit;
+  const installmentDebt = installments.reduce((s, i) => s + BigInt(i.amountCents), 0n);
+  const debt = installmentDebt + cardDebt;
   return {
     operatingFreeCents: safeNumber(assets.operativo - funds.operativo - uncovered.operativo),
     reserveFreeCents: safeNumber(assets.riserva - funds.riserva - uncovered.riserva - holds),
     netWorthCents: safeNumber(assets.operativo + assets.riserva - debt),
     debtCents: safeNumber(debt),
+    cardDebtCents: safeNumber(cardDebt),
+    installmentDebtCents: safeNumber(installmentDebt),
+    topUpInTransitCents: safeNumber(topUpTransit),
     inTransitCents: safeNumber(inTransit),
     reservedTransferCents: safeNumber(holds),
   };
@@ -462,7 +981,7 @@ function recordMovement(
 ) {
   if (m.date < state.startDate || m.date > today)
     throw new Error("Data del movimento fuori periodo");
-  if (state.movements.some((t) => t.id === m.id)) throw new Error("Movimento già presente");
+  assertFinancialId(state, m.id);
   if (
     state.snapshots.some(
       (s) => (s.accountId === m.accountId || s.accountId === m.destinationId) && m.date < s.date,
@@ -515,6 +1034,10 @@ function recordMovement(
     if (
       activeMovements(state).some(
         (t) => t.recurringId === m.recurringId && t.occurrenceDate === m.occurrenceDate,
+      ) ||
+      state.cardPurchases.some(
+        (p) =>
+          !p.voidedAt && p.recurringId === m.recurringId && p.occurrenceDate === m.occurrenceDate,
       )
     )
       throw new Error("Scadenza già pagata");
@@ -547,7 +1070,11 @@ function hasAccountHistory(state: PersistentWorkspace, accountId: string): boole
   return (
     state.movements.some((m) => m.accountId === accountId || m.destinationId === accountId) ||
     state.snapshots.some((s) => s.accountId === accountId) ||
-    state.reserveTransfers.some((t) => t.accountId === accountId || t.destinationId === accountId)
+    state.reserveTransfers.some(
+      (t) => t.accountId === accountId || t.destinationId === accountId,
+    ) ||
+    state.cardSettlements.some((t) => t.accountId === accountId) ||
+    state.topUpTransfers.some((t) => t.accountId === accountId || t.destinationId === accountId)
   );
 }
 function assertSetupCoverage(
@@ -578,6 +1105,37 @@ function addOpeningEntry(state: PersistentWorkspace, entry: z.infer<typeof openi
     throw new Error("Fondi senza copertura nel perimetro scelto");
   state.openingEntries.push(entry);
 }
+function assertFinancialId(state: PersistentWorkspace, id: string) {
+  if (
+    [
+      ...state.movements,
+      ...state.cardPurchases,
+      ...state.cardSettlements,
+      ...state.topUpTransfers,
+    ].some((t) => t.id === id)
+  )
+    throw new Error("Identificativo di registrazione già presente");
+}
+function assertPaymentDate(
+  state: PersistentWorkspace,
+  date: string,
+  today: string,
+  accounts: string[],
+) {
+  if (date < state.startDate || date > today)
+    throw new Error("Data della registrazione fuori periodo");
+  if (state.snapshots.some((s) => accounts.includes(s.accountId) && date < s.date))
+    throw new Error("Registrazione precedente all’ultima riconciliazione");
+}
+function assertNotReconciled(state: PersistentWorkspace, id: string) {
+  if (state.snapshots.some((s) => s.movementIds.includes(id)))
+    throw new Error("Registrazione già riconciliata: registra una rettifica del saldo");
+}
+function operatingAccount(state: PersistentWorkspace, id: string) {
+  const account = checkReferences(state, id, null);
+  if (account.role !== "operativo") throw new Error("Scegli un conto per le spese");
+  return account;
+}
 // actorId and today must come from the trusted server context. The adapter must
 // atomically persist the result and receipt with an expected-version condition.
 export function applyFinanceCommand(
@@ -604,7 +1162,11 @@ export function applyFinanceCommand(
   const isSetup = setupCommandSchema.shape.operation.safeParse(op).success;
   if (isSetup && state.onboarding !== "draft")
     throw new Error("Configurazione iniziale già completata");
-  if (!isSetup && state.onboarding !== "complete")
+  const isPaymentConfig =
+    op.type === "saveCreditCard" ||
+    op.type === "saveTopUpRule" ||
+    op.type === "setFundContribution";
+  if (!isSetup && !isPaymentConfig && state.onboarding !== "complete")
     throw new Error("Completa prima la configurazione");
   switch (op.type) {
     case "updateSetupStartDate": {
@@ -614,12 +1176,18 @@ export function applyFinanceCommand(
         state.fundEntries.length ||
         state.snapshots.length ||
         state.corrections.length ||
-        state.reserveTransfers.length
+        state.reserveTransfers.length ||
+        state.cardPurchases.some((p) => p.origin !== "opening") ||
+        state.cardSettlements.length ||
+        state.topUpTransfers.length
       )
         throw new Error("Lo spazio ha uno storico: la data di partenza non può essere modificata");
       if (
         state.liabilities.some((l) => l.installments.some((i) => i.dueDate < op.startDate)) ||
-        state.recurringRules.some((r) => r.firstDate < op.startDate)
+        state.recurringRules.some((r) => r.firstDate < op.startDate) ||
+        state.topUpRules.some((r) => r.firstDate < op.startDate) ||
+        state.fundContributionRules.some((r) => r.active && r.firstDate < op.startDate) ||
+        state.cardPurchases.some((p) => !p.voidedAt && p.dueDate < op.startDate)
       )
         throw new Error(
           "La nuova data supera una scadenza già inserita. Scegli una data precedente o uguale alla prima scadenza",
@@ -627,6 +1195,18 @@ export function applyFinanceCommand(
       state.startDate = op.startDate;
       for (const account of state.accounts) account.openingDate = op.startDate;
       for (const entry of state.openingEntries) entry.date = op.startDate;
+      for (const purchase of state.cardPurchases.filter((p) => p.origin === "opening")) {
+        purchase.date = op.startDate;
+        purchase.closingDate =
+          purchase.openingPeriod === "current"
+            ? creditCardCycle(
+                state.creditCards.find((c) => c.id === purchase.cardId)!,
+                op.startDate,
+              ).closingDate
+            : op.startDate;
+        if (purchase.openingPeriod === "current" && purchase.dueDate <= purchase.closingDate)
+          throw new Error("La nuova data supera la chiusura del periodo iniziale della carta");
+      }
       break;
     }
     case "createAccount":
@@ -649,6 +1229,14 @@ export function applyFinanceCommand(
         throw new Error(
           "Il conto ha uno storico: il saldo iniziale e il ruolo non possono essere riscritti",
         );
+      if (
+        op.account.role !== "operativo" &&
+        (state.creditCards.some((c) => c.accountId === previous.id) ||
+          state.topUpRules.some(
+            (r) => r.accountId === previous.id || r.destinationId === previous.id,
+          ))
+      )
+        throw new Error("Il conto è collegato a carte o reintegri operativi");
       const before = persistentAvailability(state, today);
       state.accounts[index] = { ...op.account, archived: false };
       for (const rule of state.recurringRules.filter((r) => r.accountId === previous.id))
@@ -671,6 +1259,10 @@ export function applyFinanceCommand(
           "Il conto ha movimenti, verifiche o prelievi collegati e non può essere rimosso",
         );
       if (
+        state.creditCards.some((c) => c.accountId === account.id) ||
+        state.topUpRules.some(
+          (r) => r.accountId === account.id || r.destinationId === account.id,
+        ) ||
         state.recurringRules.some((r) => r.accountId === account.id) ||
         state.liabilities.some((l) => l.installments.some((i) => i.accountId === account.id))
       )
@@ -688,11 +1280,14 @@ export function applyFinanceCommand(
           throw new Error("L’accantonamento iniziale deve riferirsi al salvadanaio creato");
         addOpeningEntry(state, op.openingEntry);
       }
+      if (op.contributionPlan !== undefined)
+        configureFundContribution(state, op.fund.id, op.contributionPlan, today);
       break;
     case "updateSetupFund": {
       const previous = state.funds.find((f) => f.id === op.fund.id && !f.archived);
       if (!previous) throw new Error("Salvadanaio non trovato");
       if (
+        state.cardPurchases.some((p) => p.fundId === previous.id) ||
         state.movements.some((m) => m.fundId === previous.id) ||
         state.fundEntries.some((e) => e.fundId === previous.id)
       )
@@ -722,12 +1317,15 @@ export function applyFinanceCommand(
       }
       if (previousBalance !== op.openingAmountCents || previousRole !== op.fund.role)
         assertSetupCoverage(before, persistentAvailability(state, today));
+      if (op.contributionPlan !== undefined)
+        configureFundContribution(state, op.fund.id, op.contributionPlan, today);
       break;
     }
     case "removeSetupFund": {
       const fund = state.funds.find((f) => f.id === op.fundId && !f.archived);
       if (!fund) throw new Error("Salvadanaio non trovato");
       if (
+        state.cardPurchases.some((p) => p.fundId === fund.id) ||
         state.movements.some((m) => m.fundId === fund.id) ||
         state.fundEntries.some((e) => e.fundId === fund.id) ||
         state.recurringRules.some((r) => r.fundId === fund.id) ||
@@ -737,6 +1335,8 @@ export function applyFinanceCommand(
           "Il salvadanaio ha rate, ricorrenze o movimenti collegati e non può essere rimosso",
         );
       fund.archived = true;
+      for (const rule of state.fundContributionRules.filter((r) => r.fundId === fund.id))
+        rule.active = false;
       break;
     }
     case "allocateOpening": {
@@ -770,6 +1370,329 @@ export function applyFinanceCommand(
       if (t.operatingFreeCents < 0 || t.reserveFreeCents < 0)
         throw new Error("Impegni senza copertura");
       state.onboarding = "complete";
+      break;
+    }
+    case "setFundContribution":
+      configureFundContribution(state, op.fundId, op.plan, today);
+      break;
+    case "accrueFundContributions":
+      break;
+    case "saveCreditCard": {
+      operatingAccount(state, op.card.accountId);
+      if (op.openingDebt && op.openingDebts)
+        throw new Error("Indica i debiti iniziali in un solo formato");
+      const entries =
+        op.openingDebts ??
+        (op.openingDebt ? [{ ...op.openingDebt, period: "closed" as const }] : []);
+      if (
+        new Set(entries.map((e) => e.period)).size !== entries.length ||
+        new Set(entries.map((e) => e.id)).size !== entries.length
+      )
+        throw new Error("Indica un solo importo per ciascun periodo iniziale della carta");
+      const closedEntry = entries.find((e) => e.period === "closed");
+      const currentEntry = entries.find((e) => e.period === "current");
+      if (closedEntry && currentEntry && currentEntry.dueDate <= closedEntry.dueDate)
+        throw new Error("Il periodo in corso deve essere addebitato dopo l’estratto già chiuso");
+      const previous = state.creditCards.find((c) => c.id === op.card.id);
+      if (previous) {
+        if ((op.openingDebt || op.openingDebts !== undefined) && state.onboarding !== "draft")
+          throw new Error("I debiti iniziali non possono essere riscritti dopo la configurazione");
+        if (
+          state.cardPurchases.some((p) => p.cardId === previous.id) &&
+          state.onboarding === "complete" &&
+          previous.accountId !== op.card.accountId
+        )
+          throw new Error("La carta ha uno storico: il conto di addebito non può essere cambiato");
+        Object.assign(previous, op.card);
+      } else state.creditCards.push(op.card);
+      if (!previous || state.onboarding === "draft") {
+        const existing = state.cardPurchases.filter(
+          (p) => p.cardId === op.card.id && p.origin === "opening" && !p.voidedAt,
+        );
+        if (op.openingDebts === undefined && existing.some((p) => p.openingPeriod === "current"))
+          throw new Error("Ricarica la pagina per gestire separatamente i due periodi della carta");
+        for (const entry of entries) {
+          if (entry.dueDate < state.startDate)
+            throw new Error("Scadenza del debito precedente alla partenza");
+          const closingDate =
+            entry.period === "closed"
+              ? state.startDate
+              : creditCardCycle(op.card, state.startDate).closingDate;
+          if (entry.period === "current" && entry.dueDate <= closingDate)
+            throw new Error("L’addebito del periodo in corso deve seguire la sua chiusura");
+          const opening = existing.find((p) => (p.openingPeriod ?? "closed") === entry.period);
+          const description =
+            entry.period === "closed"
+              ? "Estratto già chiuso alla partenza"
+              : "Spese del periodo in corso alla partenza";
+          if (opening) {
+            if (entry.id !== opening.id)
+              throw new Error("Identificativo del debito iniziale non corrispondente");
+            Object.assign(opening, {
+              amountCents: entry.amountCents,
+              dueDate: entry.dueDate,
+              closingDate,
+              description,
+              openingPeriod: entry.period,
+            });
+          } else {
+            assertFinancialId(state, entry.id);
+            state.cardPurchases.push({
+              id: entry.id,
+              cardId: op.card.id,
+              date: state.startDate,
+              description,
+              amountCents: entry.amountCents,
+              fundId: null,
+              closingDate,
+              dueDate: entry.dueDate,
+              recurringId: null,
+              occurrenceDate: null,
+              origin: "opening",
+              openingPeriod: entry.period,
+              voidedAt: null,
+              voidReason: null,
+            });
+          }
+        }
+        for (const opening of existing)
+          if (!entries.some((e) => e.id === opening.id)) {
+            opening.voidedAt = today;
+            opening.voidReason = "Correzione debito iniziale durante la configurazione";
+          }
+      }
+      if (state.onboarding === "complete") assertCoverage(state, today);
+      break;
+    }
+    case "saveTopUpRule": {
+      operatingAccount(state, op.rule.accountId);
+      operatingAccount(state, op.rule.destinationId);
+      if (op.rule.accountId === op.rule.destinationId) throw new Error("Scegli due conti diversi");
+      if (op.rule.firstDate < state.startDate)
+        throw new Error("La prima ricarica deve partire dalla data iniziale");
+      if (op.rule.minimumCents > op.rule.targetCents)
+        throw new Error("La soglia minima supera il saldo obiettivo");
+      if (
+        op.rule.active &&
+        state.topUpRules.some(
+          (r) => r.id !== op.rule.id && r.active && r.destinationId === op.rule.destinationId,
+        )
+      )
+        throw new Error("Esiste già un reintegro attivo per questo conto di destinazione");
+      const previous = state.topUpRules.find((r) => r.id === op.rule.id);
+      if (previous) {
+        if (
+          state.topUpTransfers.some((t) => t.ruleId === previous.id) &&
+          (previous.accountId !== op.rule.accountId ||
+            previous.destinationId !== op.rule.destinationId ||
+            previous.firstDate !== op.rule.firstDate ||
+            previous.frequency !== op.rule.frequency)
+        )
+          throw new Error(
+            "Il reintegro ha uno storico: disattivalo e crea una nuova regola per cambiare conti o calendario",
+          );
+        Object.assign(previous, op.rule);
+      } else state.topUpRules.push(op.rule);
+      break;
+    }
+    case "recordCardPurchase": {
+      const p = op.purchase;
+      const card = state.creditCards.find((c) => c.id === p.cardId && c.active);
+      if (!card) throw new Error("Carta non trovata o disattivata");
+      checkReferences(state, card.accountId, p.fundId);
+      assertFinancialId(state, p.id);
+      if (p.date < state.startDate || p.date > today)
+        throw new Error("Data dell’acquisto fuori periodo");
+      const cycle = creditCardCycle(card, p.date);
+      const openingCycle = state.cardPurchases.find(
+        (item) =>
+          item.cardId === card.id &&
+          item.origin === "opening" &&
+          item.openingPeriod === "current" &&
+          !item.voidedAt &&
+          item.closingDate === cycle.closingDate,
+      );
+      if (openingCycle) cycle.dueDate = openingCycle.dueDate;
+      if (
+        state.cardSettlements.some(
+          (t) => t.cardId === card.id && t.dueDate === cycle.dueDate && !t.voidedAt,
+        )
+      )
+        throw new Error(
+          "Estratto conto già saldato: storna il saldo prima di aggiungere un acquisto di quel periodo",
+        );
+      if (p.fundId && persistentFundBalanceCents(state, p.fundId) < p.amountCents)
+        throw new Error("Saldo salvadanaio insufficiente");
+      if (Boolean(p.recurringId) !== Boolean(p.occurrenceDate))
+        throw new Error("Ricorrenza e scadenza devono essere indicate insieme");
+      if (p.recurringId) {
+        const rule = state.recurringRules.find((r) => r.id === p.recurringId);
+        if (
+          !rule ||
+          rule.accountId !== card.accountId ||
+          rule.fundId !== p.fundId ||
+          !recurringDates(rule.firstDate, p.occurrenceDate!, p.occurrenceDate!).length
+        )
+          throw new Error("Scadenza ricorrente non corrispondente alla carta");
+        if (
+          activeMovements(state).some(
+            (m) => m.recurringId === p.recurringId && m.occurrenceDate === p.occurrenceDate,
+          ) ||
+          state.cardPurchases.some(
+            (item) =>
+              !item.voidedAt &&
+              item.recurringId === p.recurringId &&
+              item.occurrenceDate === p.occurrenceDate,
+          )
+        )
+          throw new Error("Scadenza già pagata");
+      }
+      state.cardPurchases.push({
+        ...p,
+        ...cycle,
+        origin: "purchase",
+        voidedAt: null,
+        voidReason: null,
+      });
+      if (p.fundId)
+        state.fundEntries.push({
+          id: `${p.id}:fund`,
+          fundId: p.fundId,
+          movementId: p.id,
+          date: p.date,
+          amountCents: -p.amountCents,
+          kind: "use",
+        });
+      assertCoverage(state, today);
+      break;
+    }
+    case "settleCreditCard": {
+      const statement = creditCardStatements(state).find(
+        (s) => s.cardId === op.cardId && s.dueDate === op.dueDate,
+      );
+      if (!statement) throw new Error("Estratto conto già saldato o non trovato");
+      assertFinancialId(state, op.settlementId);
+      assertPaymentDate(state, op.date, today, [statement.accountId]);
+      if (
+        op.date < statement.closingDate ||
+        state.cardPurchases.some((p) => statement.purchaseIds.includes(p.id) && p.date > op.date)
+      )
+        throw new Error("Il periodo della carta non è ancora chiuso alla data del saldo");
+      if (op.amountCents !== statement.amountCents)
+        throw new Error("L’importo deve corrispondere al totale dell’estratto conto");
+      if (
+        BigInt(accountBalanceCents(state, statement.accountId)) -
+          accountReservedCents(state, statement.accountId) <
+        BigInt(op.amountCents)
+      )
+        throw new Error("Saldo del conto di addebito insufficiente");
+      state.cardSettlements.push({
+        id: op.settlementId,
+        cardId: op.cardId,
+        accountId: statement.accountId,
+        date: op.date,
+        dueDate: op.dueDate,
+        amountCents: op.amountCents,
+        purchaseIds: statement.purchaseIds,
+        voidedAt: null,
+        voidReason: null,
+      });
+      assertCoverage(state, today);
+      break;
+    }
+    case "voidCardPurchase": {
+      const p = state.cardPurchases.find((p) => p.id === op.purchaseId && !p.voidedAt);
+      if (!p) throw new Error("Acquisto non trovato o già stornato");
+      if (!pendingCardPurchases(state).some((item) => item.id === p.id))
+        throw new Error("Acquisto già saldato: storna prima il saldo carta");
+      p.voidedAt = today;
+      p.voidReason = op.reason;
+      if (p.fundId)
+        state.fundEntries.push({
+          id: `${command.id}:reversal`,
+          fundId: p.fundId,
+          movementId: p.id,
+          date: today,
+          amountCents: p.amountCents,
+          kind: "reversal",
+        });
+      assertCoverage(state, today);
+      break;
+    }
+    case "voidCardSettlement": {
+      const t = state.cardSettlements.find((t) => t.id === op.settlementId && !t.voidedAt);
+      if (!t) throw new Error("Saldo carta non trovato o già stornato");
+      assertNotReconciled(state, t.id);
+      t.voidedAt = today;
+      t.voidReason = op.reason;
+      assertCoverage(state, today);
+      break;
+    }
+    case "startTopUp": {
+      const rule = state.topUpRules.find((r) => r.id === op.ruleId && r.active);
+      if (!rule) throw new Error("Regola di reintegro non trovata o disattivata");
+      operatingAccount(state, rule.accountId);
+      operatingAccount(state, rule.destinationId);
+      assertFinancialId(state, op.transferId);
+      if (
+        op.occurrenceDate < rule.firstDate ||
+        op.occurrenceDate > op.date ||
+        topUpDates(rule, op.occurrenceDate).latest !== op.occurrenceDate
+      )
+        throw new Error("Scadenza di reintegro non valida");
+      if (
+        state.topUpTransfers.some(
+          (t) =>
+            t.ruleId === rule.id && t.occurrenceDate === op.occurrenceDate && t.status !== "voided",
+        )
+      )
+        throw new Error("Ricarica già registrata per questa scadenza");
+      assertPaymentDate(
+        state,
+        op.date,
+        today,
+        op.received ? [rule.accountId, rule.destinationId] : [rule.accountId],
+      );
+      if (
+        BigInt(accountBalanceCents(state, rule.accountId)) -
+          accountReservedCents(state, rule.accountId) <
+        BigInt(op.amountCents)
+      )
+        throw new Error("Saldo conto di origine insufficiente");
+      state.topUpTransfers.push({
+        id: op.transferId,
+        ruleId: rule.id,
+        occurrenceDate: op.occurrenceDate,
+        accountId: rule.accountId,
+        destinationId: rule.destinationId,
+        amountCents: op.amountCents,
+        sentDate: op.date,
+        receivedDate: op.received ? op.date : null,
+        status: op.received ? "received" : "in_transit",
+        voidReason: null,
+      });
+      assertCoverage(state, today);
+      break;
+    }
+    case "receiveTopUp": {
+      const t = state.topUpTransfers.find(
+        (t) => t.id === op.transferId && t.status === "in_transit",
+      );
+      if (!t) throw new Error("Ricarica non trovata o già arrivata");
+      if (op.date < t.sentDate) throw new Error("L’arrivo non può precedere l’invio");
+      assertPaymentDate(state, op.date, today, [t.destinationId]);
+      t.status = "received";
+      t.receivedDate = op.date;
+      assertCoverage(state, today);
+      break;
+    }
+    case "voidTopUp": {
+      const t = state.topUpTransfers.find((t) => t.id === op.transferId && t.status !== "voided");
+      if (!t) throw new Error("Ricarica non trovata o già stornata");
+      assertNotReconciled(state, t.id);
+      t.status = "voided";
+      t.voidReason = op.reason;
+      assertCoverage(state, today);
       break;
     }
     case "recordMovement":
@@ -808,7 +1731,22 @@ export function applyFinanceCommand(
         reason: op.reason,
         movementIds: activeMovements(state)
           .filter((m) => m.accountId === op.accountId || m.destinationId === op.accountId)
-          .map((m) => m.id),
+          .map((m) => m.id)
+          .concat(
+            state.cardSettlements
+              .filter((t) => t.accountId === op.accountId && !t.voidedAt)
+              .map((t) => t.id),
+          )
+          .concat(
+            state.topUpTransfers
+              .filter(
+                (t) =>
+                  (t.accountId === op.accountId ||
+                    (t.destinationId === op.accountId && t.status === "received")) &&
+                  t.status !== "voided",
+              )
+              .map((t) => t.id),
+          ),
       });
       assertCoverage(state, today);
       break;
@@ -888,6 +1826,8 @@ export function applyFinanceCommand(
     }
   }
 
+  const accrued = accrueFundContributions(state, today);
+  if (op.type === "accrueFundContributions" && accrued === 0) return state;
   state.version += 1;
   state.receipts.push({ id: command.id, payload, version: state.version });
   return workspaceSchema.parse(state);

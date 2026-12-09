@@ -60,6 +60,12 @@ const groups = [
   "corrections",
   "snapshots",
   "reserveTransfers",
+  "creditCards",
+  "cardPurchases",
+  "cardSettlements",
+  "topUpRules",
+  "topUpTransfers",
+  "fundContributionRules",
 ] as const;
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
 const partition = (owner: string, space: string) =>
@@ -96,6 +102,37 @@ function records(state: PersistentWorkspace, pk: string): Map<string, Item> {
         payload: JSON.stringify({ ...movement, reversed: reversed.has(movement.id) }),
       });
     }
+  for (const settlement of state.cardSettlements) {
+    const sk = `${feedPrefix(settlement.accountId)}${settlement.date}#${encode(settlement.id)}`;
+    result.set(sk, {
+      pk,
+      sk,
+      payload: JSON.stringify({
+        ...settlement,
+        kind: "card_settlement",
+        reversed: Boolean(settlement.voidedAt),
+      }),
+    });
+  }
+  for (const transfer of state.topUpTransfers) {
+    for (const [accountId, date, direction] of [
+      [transfer.accountId, transfer.sentDate, "out"],
+      ...(transfer.receivedDate ? [[transfer.destinationId, transfer.receivedDate, "in"]] : []),
+    ]) {
+      const sk = `${feedPrefix(accountId!)}${date}#${encode(transfer.id)}`;
+      result.set(sk, {
+        pk,
+        sk,
+        payload: JSON.stringify({
+          ...transfer,
+          kind: "topup",
+          date,
+          direction,
+          reversed: transfer.status === "voided",
+        }),
+      });
+    }
+  }
   return result;
 }
 function limited(items: Item[], actions: number) {
@@ -242,6 +279,7 @@ export class DynamoFinanceStore {
         error instanceof Error ? error.message : "Comando non valido",
       );
     }
+    if (after.version === before.version) return before;
     const previous = records(before, pk),
       next = records(after, pk);
     const meta = { pk, sk: "META", version: after.version, payload: JSON.stringify(header(after)) };

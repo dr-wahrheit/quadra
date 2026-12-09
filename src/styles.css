@@ -2015,3 +2015,76 @@
   width: 30px;
   height: 30px;
 }
+
+.payment-settings h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.payment-config-form {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 2px solid var(--primary);
+}
+.payment-item-main {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.payment-item-main > strong {
+  margin-left: 0;
+}
+.payment-row {
+  flex-wrap: wrap;
+}
+.payment-row > strong {
+  white-space: nowrap;
+}
+.payment-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.payment-checkbox input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+}
+
+.opening-card-periods {
+  display: grid;
+  gap: 16px;
+}
+.opening-card-period {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--muted);
+}
+.opening-card-period h4 {
+  font-weight: 600;
+}
+.opening-card-period .form-help {
+  margin-block: 8px 12px;
+}
+
+.summary-fund-icon {
+  flex-shrink: 0;
+  color: var(--primary);
+}
+.credit-card-summary h4,
+.liability-summary h4 {
+  font-weight: 600;
+}
+
+.contribution-fields {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--muted);
+}
+.fund-contribution-settings {
+  margin-block: 16px;
+}

@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
   createWorkspace,
   applyFinanceCommand,
+  persistentAvailability,
+  monthlyInstallmentDates,
+  persistentFundBalanceCents,
   type PersistentWorkspace,
 } from "../finance/persistence";
 import { PersonalSpace } from "./space";
@@ -338,4 +341,251 @@ describe("Primo utilizzo personale", () => {
     await screen.findByText("Conto personale");
     expect(workspace.accounts).toHaveLength(1);
   });
+});
+
+it("mostra carte, conto di addebito e scadenze nel riepilogo senza un secondo conteggio", async () => {
+  const operations = [
+    {
+      type: "createAccount" as const,
+      account: {
+        id: "bank",
+        name: "Banca",
+        short: "B",
+        color: "mps" as const,
+        currency: "EUR" as const,
+        role: "operativo" as const,
+        access: "immediata" as const,
+        openingDate: workspace.startDate,
+        openingBalanceCents: 10000,
+      },
+    },
+    {
+      type: "saveCreditCard" as const,
+      card: {
+        id: "card",
+        name: "Carta personale",
+        accountId: "bank",
+        closingDay: 31,
+        paymentDay: 15,
+        active: true,
+      },
+      openingDebt: null,
+      openingDebts: [
+        { id: "closed", period: "closed" as const, amountCents: 1000, dueDate: "2026-12-15" },
+        { id: "current", period: "current" as const, amountCents: 500, dueDate: "2027-01-15" },
+      ],
+    },
+  ];
+  for (const operation of operations)
+    workspace = applyFinanceCommand(
+      workspace,
+      {
+        id: `summary-${workspace.version}`,
+        workspaceId: workspace.id,
+        expectedVersion: workspace.version,
+        operation,
+      },
+      "owner",
+      "2026-12-02",
+    );
+  const before = persistentAvailability(workspace, "2026-12-02");
+  render(<PersonalSpace />);
+  fireEvent.click(await screen.findByRole("button", { name: "5. Riepilogo" }));
+  const cards = screen.getByRole("region", { name: "Riepilogo carte di credito" });
+  expect(within(cards).getByRole("heading", { name: "Carta personale" })).toBeInTheDocument();
+  expect(within(cards).getByText("Addebito su Banca")).toBeInTheDocument();
+  expect(within(cards).getByText("Addebito 15/12/2026")).toBeInTheDocument();
+  expect(within(cards).getByText("Addebito 15/01/2027")).toBeInTheDocument();
+  expect(within(cards).getByText(/15,00/)).toBeInTheDocument();
+  expect(persistentAvailability(workspace, "2026-12-02")).toEqual(before);
+  expect(before).toMatchObject({
+    operatingFreeCents: 8500,
+    netWorthCents: 8500,
+    cardDebtCents: 1500,
+  });
+  expect(mocks.save).not.toHaveBeenCalled();
+});
+
+it("riepiloga il finanziamento e mostra il piano solo su richiesta, 25 rate alla volta", async () => {
+  const operations = [
+    {
+      type: "createAccount" as const,
+      account: {
+        id: "bank",
+        name: "Banca",
+        short: "B",
+        color: "mps" as const,
+        currency: "EUR" as const,
+        role: "operativo" as const,
+        access: "immediata" as const,
+        openingDate: workspace.startDate,
+        openingBalanceCents: 100000,
+      },
+    },
+    {
+      type: "createLiability" as const,
+      liability: {
+        id: "loan",
+        provider: "Klarna",
+        description: "Prestito bici",
+        installments: monthlyInstallmentDates("2026-12-10", 100).map((dueDate, index) => ({
+          id: `i-${index}`,
+          dueDate,
+          amountCents: 100,
+          accountId: "bank",
+          fundId: null,
+        })),
+      },
+    },
+  ];
+  for (const operation of operations)
+    workspace = applyFinanceCommand(
+      workspace,
+      {
+        id: `loan-summary-${workspace.version}`,
+        workspaceId: workspace.id,
+        expectedVersion: workspace.version,
+        operation,
+      },
+      "owner",
+      "2026-12-02",
+    );
+  const before = persistentAvailability(workspace, "2026-12-02");
+  render(<PersonalSpace />);
+  fireEvent.click(await screen.findByRole("button", { name: "5. Riepilogo" }));
+  const region = screen.getByRole("region", { name: "Riepilogo finanziamenti" });
+  const loan = within(region).getByRole("article", { name: "Prestito bici" });
+  expect(within(loan).getByText("Klarna")).toBeInTheDocument();
+  expect(within(loan).getByText("100 rate residue")).toBeInTheDocument();
+  expect(within(loan).getByText("Addebito su Banca")).toBeInTheDocument();
+  expect(within(loan).getByText(/Prossima rata: 1,00.*10\/12\/2026/)).toBeInTheDocument();
+  expect(
+    within(loan).queryByRole("region", { name: "Piano rate Prestito bici" }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(within(loan).getByRole("button", { name: "Mostra piano rate" }));
+  const plan = within(loan).getByRole("region", { name: "Piano rate Prestito bici" });
+  expect(within(plan).getAllByRole("listitem")).toHaveLength(25);
+  fireEvent.click(within(plan).getByRole("button", { name: "Mostra altre 25 rate" }));
+  expect(within(plan).getAllByRole("listitem")).toHaveLength(50);
+  fireEvent.click(within(loan).getByRole("button", { name: "Nascondi piano rate" }));
+  expect(
+    within(loan).queryByRole("region", { name: "Piano rate Prestito bici" }),
+  ).not.toBeInTheDocument();
+  expect(persistentAvailability(workspace, "2026-12-02")).toEqual(before);
+  expect(mocks.save).not.toHaveBeenCalled();
+});
+
+it("salva quota e salvadanaio insieme senza accantonare durante il setup", async () => {
+  workspace = applyFinanceCommand(
+    workspace,
+    {
+      id: "fund-bank",
+      workspaceId: workspace.id,
+      expectedVersion: workspace.version,
+      operation: {
+        type: "createAccount",
+        account: {
+          id: "bank",
+          name: "Banca",
+          short: "B",
+          color: "mps",
+          currency: "EUR",
+          role: "operativo",
+          access: "immediata",
+          openingDate: workspace.startDate,
+          openingBalanceCents: 10000,
+        },
+      },
+    },
+    "owner",
+    "2026-12-02",
+  );
+  render(<PersonalSpace />);
+  fireEvent.click(await screen.findByRole("button", { name: "2. Salvadanai" }));
+  fireEvent.change(screen.getByLabelText("Nome del salvadanaio"), {
+    target: { value: "Gas automatico" },
+  });
+  fireEvent.change(screen.getByLabelText(/Importo già accantonato/), {
+    target: { value: "10" },
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Accantonamento automatico" }));
+  fireEvent.change(screen.getByLabelText("Quota periodica (€)"), { target: { value: "35" } });
+  fireEvent.change(screen.getByLabelText("Frequenza quota"), { target: { value: "weekly" } });
+  fireEvent.change(screen.getByLabelText("Prima quota automatica"), {
+    target: { value: "2026-12-05" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Crea salvadanaio" }));
+  await screen.findByText("Gas automatico");
+  expect(workspace.fundContributionRules[0]).toMatchObject({
+    amountCents: 3500,
+    frequency: "weekly",
+    firstDate: "2026-12-05",
+  });
+  expect(workspace.fundEntries).toEqual([]);
+  expect(persistentFundBalanceCents(workspace, workspace.funds[0]!.id)).toBe(1000);
+  expect(mocks.save).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("checkbox", { name: "Accantonamento automatico" })).not.toBeChecked();
+});
+it("accantona all’apertura e non duplica la quota riaprendo lo spazio", async () => {
+  workspace = createWorkspace({ id: "personal", ownerId: "owner", startDate: "2026-12-01" });
+  const operations = [
+    {
+      type: "createAccount" as const,
+      account: {
+        id: "bank",
+        name: "Banca",
+        short: "B",
+        color: "mps" as const,
+        currency: "EUR" as const,
+        role: "operativo" as const,
+        access: "immediata" as const,
+        openingDate: workspace.startDate,
+        openingBalanceCents: 10000,
+      },
+    },
+    {
+      type: "createFund" as const,
+      fund: {
+        id: "gas",
+        name: "Gas",
+        role: "operativo" as const,
+        targetCents: 0,
+        targetDate: null,
+      },
+      contributionPlan: {
+        id: "plan",
+        amountCents: 3500,
+        frequency: "monthly" as const,
+        firstDate: "2026-12-02",
+      },
+    },
+    { type: "completeSetup" as const },
+  ];
+  for (const operation of operations)
+    workspace = applyFinanceCommand(
+      workspace,
+      {
+        id: `opening-${workspace.version}`,
+        workspaceId: workspace.id,
+        expectedVersion: workspace.version,
+        operation,
+      },
+      "owner",
+      "2026-12-01",
+    );
+  const first = render(<PersonalSpace />);
+  await waitFor(() => expect(workspace.fundEntries).toHaveLength(1));
+  expect(workspace.fundEntries[0]).toMatchObject({
+    amountCents: 3500,
+    scheduledDate: "2026-12-02",
+    date: "2026-12-02",
+  });
+  await waitFor(() =>
+    expect(screen.queryByText("Operazione da confermare")).not.toBeInTheDocument(),
+  );
+  first.unmount();
+  render(<PersonalSpace />);
+  await screen.findByRole("heading", { name: "Il tuo denaro, oggi", level: 1 });
+  expect(workspace.fundEntries).toHaveLength(1);
+  expect(mocks.save).toHaveBeenCalledTimes(1);
 });

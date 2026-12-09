@@ -1,3 +1,5 @@
+import { FundContributionsSummary, FundContributionSettings } from "./fund-contributions";
+import { PaymentSettings, PaymentActivity, PaymentHistory } from "./payment-tools";
 import { AccountIcon } from "./account-icon";
 import { accountColorStyle } from "./account-color-style";
 import { useState, type ReactNode } from "react";
@@ -46,7 +48,11 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
     [payment, setPayment] = useState("");
   const [undo, setUndo] = useState<string | null>(null);
   const [dueShown, setDueShown] = useState(10);
-  const selected = accounts.find((a) => a.id === source);
+  const [cardId, setCardId] = useState(state.creditCards.find((c) => c.active)?.id ?? "");
+  const selectedCard = state.creditCards.find((c) => c.id === cardId);
+  const selected = accounts.find(
+    (a) => a.id === (kind === "card_purchase" ? selectedCard?.accountId : source),
+  );
   const name = (id: string) => accounts.find((a) => a.id === id)?.name ?? id;
   const corrected = new Set(state.corrections.map((c) => c.movementId));
   const active = state.movements.filter((m) => !corrected.has(m.id));
@@ -70,7 +76,13 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
     ),
     ...state.recurringRules.flatMap((r) =>
       recurringDates(r.firstDate, personalToday(), end.toISOString().slice(0, 10))
-        .filter((d) => !active.some((m) => m.recurringId === r.id && m.occurrenceDate === d))
+        .filter(
+          (d) =>
+            !active.some((m) => m.recurringId === r.id && m.occurrenceDate === d) &&
+            !state.cardPurchases.some(
+              (p) => !p.voidedAt && p.recurringId === r.id && p.occurrenceDate === d,
+            ),
+        )
         .map((d) => ({
           key: `r:${r.id}:${d}`,
           label: r.description,
@@ -143,6 +155,11 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
                   {a.name}
                 </option>
               ))}
+              {state.creditCards.map((c) => (
+                <option key={c.id} value={`card:${c.id}`}>
+                  Carta · {c.name}
+                </option>
+              ))}
             </select>
           </label>
         )}
@@ -181,7 +198,7 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
           </li>
         ))}
       </ul>
-      {!movements.length && <p>Nessun movimento registrato.</p>}
+      {!movements.length && <p>Nessun movimento diretto sul conto per questi filtri.</p>}
       {movements.length > shown && (
         <Button variant="outline" onClick={() => setShown((n) => n + 25)}>
           Mostra altri 25
@@ -242,23 +259,41 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
             <form
               className="dialog-form"
               onSubmit={(e) =>
-                submit(e, (d) => ({
-                  type: "recordMovement",
-                  movement: {
-                    id: crypto.randomUUID(),
-                    accountId: due?.accountId ?? source,
-                    destinationId: kind === "transfer" ? String(d.get("destination")) : null,
-                    kind: kind as "expense" | "income" | "transfer",
-                    date: String(d.get("date")),
-                    amountCents: parseEuroInput(String(d.get("amount"))),
-                    description: String(d.get("description")),
-                    fundId:
-                      kind === "expense" ? (due?.fundId ?? (String(d.get("fund")) || null)) : null,
-                    installmentId: due?.installmentId ?? null,
-                    recurringId: due?.recurringId ?? null,
-                    occurrenceDate: due?.occurrenceDate ?? null,
-                  },
-                }))
+                submit(e, (d) =>
+                  kind === "card_purchase"
+                    ? {
+                        type: "recordCardPurchase",
+                        purchase: {
+                          id: crypto.randomUUID(),
+                          cardId,
+                          date: String(d.get("date")),
+                          description: String(d.get("description")),
+                          amountCents: parseEuroInput(String(d.get("amount"))),
+                          fundId: due?.fundId ?? (String(d.get("fund")) || null),
+                          recurringId: due?.recurringId ?? null,
+                          occurrenceDate: due?.occurrenceDate ?? null,
+                        },
+                      }
+                    : {
+                        type: "recordMovement",
+                        movement: {
+                          id: crypto.randomUUID(),
+                          accountId: due?.accountId ?? source,
+                          destinationId: kind === "transfer" ? String(d.get("destination")) : null,
+                          kind: kind as "expense" | "income" | "transfer",
+                          date: String(d.get("date")),
+                          amountCents: parseEuroInput(String(d.get("amount"))),
+                          description: String(d.get("description")),
+                          fundId:
+                            kind === "expense"
+                              ? (due?.fundId ?? (String(d.get("fund")) || null))
+                              : null,
+                          installmentId: due?.installmentId ?? null,
+                          recurringId: due?.recurringId ?? null,
+                          occurrenceDate: due?.occurrenceDate ?? null,
+                        },
+                      },
+                )
               }
             >
               <label className="field">
@@ -272,28 +307,57 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
                   }}
                 >
                   <option value="expense">Uscita</option>
+                  <option value="card_purchase" disabled={!state.creditCards.some((c) => c.active)}>
+                    Acquisto con carta di credito
+                  </option>
                   <option value="income">Entrata</option>
                   <option value="transfer">Trasferimento concluso</option>
                 </select>
               </label>
-              <label className="field">
-                Conto di origine
-                <select
-                  className="form-select"
-                  value={source}
-                  disabled={Boolean(due)}
-                  onChange={(e) => {
-                    setSource(e.target.value);
-                    setPayment("");
-                  }}
-                >
-                  {accounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
+              {kind === "card_purchase" ? (
+                <label className="field">
+                  Carta di credito
+                  <select
+                    className="form-select"
+                    value={cardId}
+                    required
+                    onChange={(e) => {
+                      setCardId(e.target.value);
+                      setPayment("");
+                    }}
+                  >
+                    <option value="" disabled>
+                      Scegli una carta
                     </option>
-                  ))}
-                </select>
-              </label>
+                    {state.creditCards
+                      .filter((c) => c.active)
+                      .map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              ) : (
+                <label className="field">
+                  Conto di origine
+                  <select
+                    className="form-select"
+                    value={source}
+                    disabled={Boolean(due)}
+                    onChange={(e) => {
+                      setSource(e.target.value);
+                      setPayment("");
+                    }}
+                  >
+                    {accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {kind === "transfer" && (
                 <>
                   <p className="form-help">
@@ -314,7 +378,7 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
                   </label>
                 </>
               )}
-              {kind === "expense" && (
+              {(kind === "expense" || kind === "card_purchase") && (
                 <>
                   <label className="field">
                     Rata o ricorrenza pagata
@@ -325,7 +389,11 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
                     >
                       <option value="">Spesa libera</option>
                       {dues
-                        .filter((d) => d.accountId === source)
+                        .filter(
+                          (d) =>
+                            d.accountId === selected?.id &&
+                            (kind !== "card_purchase" || Boolean(d.recurringId)),
+                        )
                         .map((d) => (
                           <option key={d.key} value={d.key}>
                             {d.label} · {date(d.due)} · {money(d.amount)}
@@ -336,7 +404,11 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
                   {!due && (
                     <label className="field">
                       Salvadanaio
-                      <select name="fund" className="form-select" key={source}>
+                      <select
+                        name="fund"
+                        className="form-select"
+                        key={kind === "card_purchase" ? cardId : source}
+                      >
                         <option value="">Senza salvadanaio</option>
                         {funds
                           .filter((f) => f.role === selected?.role)
@@ -426,6 +498,8 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
         {page === "overview" && (
           <>
             {summary}
+            <FundContributionsSummary state={state} />
+            <PaymentActivity state={state} send={send} disabled={disabled} />
             <section className="account-page-summary">
               <h2>Rate residue e prossime spese</h2>
               <ul className="personal-items">
@@ -493,10 +567,24 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
                   </section>
                 ))}
             </div>
+            {!detail && <PaymentSettings state={state} send={send} disabled={disabled} />}
+            <PaymentActivity
+              state={state}
+              send={send}
+              disabled={disabled}
+              accountId={detail ?? undefined}
+            />
             {detail && (
               <section className="account-page-summary">
                 <h2>Movimenti del conto</h2>
                 {movementList}
+                <PaymentHistory
+                  state={state}
+                  send={send}
+                  disabled={disabled}
+                  filter={detail}
+                  query={query}
+                />
               </section>
             )}
             <section className="account-page-summary">
@@ -635,6 +723,12 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
                 {f.targetCents ? ` · Obiettivo ${money(f.targetCents)}` : ""}
                 {f.targetDate ? ` entro il ${date(f.targetDate)}` : ""}
               </p>
+              <FundContributionSettings
+                state={state}
+                fundId={f.id}
+                send={send}
+                disabled={disabled}
+              />
               <form
                 className="dialog-form"
                 onSubmit={(e) =>
@@ -665,11 +759,16 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
                   ].map((e) => (
                     <li key={e.id}>
                       {date(e.date)} ·{" "}
-                      {e.kind === "opening"
-                        ? "Iniziale"
-                        : e.amountCents > 0
-                          ? "Accantonamento"
-                          : "Utilizzo / rilascio"}
+                      {"contributionRuleId" in e &&
+                      e.contributionRuleId &&
+                      "scheduledDate" in e &&
+                      e.scheduledDate
+                        ? `Accantonamento automatico · quota del ${date(e.scheduledDate)}`
+                        : e.kind === "opening"
+                          ? "Iniziale"
+                          : e.amountCents > 0
+                            ? "Accantonamento"
+                            : "Utilizzo / rilascio"}
                       <strong>{money(e.amountCents)}</strong>
                     </li>
                   ))}
@@ -678,7 +777,19 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
             </section>
           ))}
         {page === "funds" && !funds.length && <p>Non hai configurato salvadanai.</p>}
-        {page === "movements" && <section className="account-page-summary">{movementList}</section>}
+        {page === "movements" && (
+          <>
+            <section className="account-page-summary">{movementList}</section>
+            <PaymentHistory
+              key={`${filter}:${query}`}
+              state={state}
+              send={send}
+              disabled={disabled}
+              filter={filter}
+              query={query}
+            />
+          </>
+        )}
         {page === "reconcile" && (
           <>
             <section className="account-page-summary">
