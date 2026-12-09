@@ -1,3 +1,5 @@
+import { AccountColorField } from "./account-color";
+import { accountColorStyle } from "./account-color-style";
 import { PersonalOperations } from "./operations";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -635,6 +637,7 @@ function AccountSetup({ state, send, disabled }: SetupProps) {
   const edited = state.accounts.find((a) => a.id === editing && !a.archived);
   const removed = state.accounts.find((a) => a.id === removing && !a.archived);
   const editingAccount = edited ?? null;
+  const [colorRevision, setColorRevision] = useState(0);
 
   return (
     <section className="account-page-summary">
@@ -649,7 +652,7 @@ function AccountSetup({ state, send, disabled }: SetupProps) {
           .filter((a) => !a.archived)
           .map((a) => (
             <li key={a.id}>
-              <span className={`account-dot account-${a.color}`} />
+              <span className="account-dot" style={accountColorStyle(a.color)} />
               <span className="setup-item-name">{a.name}</span>
               <strong>{euro(a.openingBalanceCents / 100, 2)}</strong>
               <div className="setup-account-actions">
@@ -716,6 +719,7 @@ function AccountSetup({ state, send, disabled }: SetupProps) {
       </h3>
       <form
         key={editingAccount?.id ?? "new-account"}
+        onReset={() => setColorRevision((revision) => revision + 1)}
         className="dialog-form"
         onSubmit={async (e) => {
           e.preventDefault();
@@ -730,7 +734,7 @@ function AccountSetup({ state, send, disabled }: SetupProps) {
                 id: editingAccount?.id ?? crypto.randomUUID(),
                 name,
                 short: name.slice(0, 2).toUpperCase(),
-                color: String(d.get("color")) as "mps",
+                color: String(d.get("color")),
                 currency: "EUR",
                 role: String(d.get("role")) as "operativo",
                 access: String(d.get("access")) as "immediata",
@@ -788,18 +792,10 @@ function AccountSetup({ state, send, disabled }: SetupProps) {
             </select>
           </label>
         </div>
-        <label className="field">
-          Colore del conto
-          <select name="color" className="form-select" defaultValue={editingAccount?.color}>
-            {["mps", "n26", "satispay", "remunerato", "santander", "coop", "cash"].map(
-              (color, i) => (
-                <option key={color} value={color}>
-                  {["Viola", "Verde", "Rosso", "Terracotta", "Rosa", "Blu", "Sabbia"][i]}
-                </option>
-              ),
-            )}
-          </select>
-        </label>
+        <AccountColorField
+          key={`${editingAccount?.id ?? "new"}-${colorRevision}`}
+          initialColor={editingAccount?.color ?? "mps"}
+        />
         {error && (
           <p className="form-error" role="alert">
             {error}
@@ -1440,7 +1436,7 @@ function PersonalSummary({ state }: { state: PersistentWorkspace }) {
         {state.accounts
           .filter((a) => !a.archived)
           .map((a) => (
-            <article key={a.id} className={`personal-account account-${a.color}`}>
+            <article key={a.id} className="personal-account" style={accountColorStyle(a.color)}>
               <div className="account-identity">
                 <span className="account-mark">{a.short}</span>
                 <strong>{a.name}</strong>

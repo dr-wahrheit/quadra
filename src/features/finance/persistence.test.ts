@@ -25,6 +25,27 @@ const command = (
   id = String(state.version),
 ): SetupCommand => ({ id, workspaceId: state.id, expectedVersion: state.version, operation });
 describe("Contratto di configurazione persistente", () => {
+  it("salva colori esadecimali e mantiene la compatibilità con la palette precedente", () => {
+    for (const color of ["#12AbEF", "mps", "remunerato"]) {
+      const state = fresh();
+      const saved = applySetupCommand(
+        state,
+        command(state, { type: "createAccount", account: { ...account, color } }),
+        "owner",
+      );
+      expect(saved.accounts[0]?.color).toBe(color);
+    }
+    for (const color of ["#abc", "red", "#12345g", "url(https://example.com)"]) {
+      const state = fresh();
+      expect(() =>
+        applySetupCommand(
+          state,
+          command(state, { type: "createAccount", account: { ...account, color } }),
+          "owner",
+        ),
+      ).toThrow();
+    }
+  });
   it("parte senza fixture e conserva il documento dopo serializzazione", () => {
     const state = fresh();
     expect(state.accounts).toEqual([]);

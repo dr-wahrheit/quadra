@@ -858,7 +858,23 @@
   box-shadow: 0 0 0 2px var(--accent);
 }
 .form-select {
+  appearance: none;
+  padding-right: 40px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    right 18px center,
+    right 13px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
   font-size: 12px;
+}
+@media (forced-colors: active) {
+  .form-select {
+    appearance: auto;
+    background-image: none;
+  }
 }
 .filters .form-select {
   width: auto;
@@ -1949,4 +1965,37 @@
   .setup-editor > .account-page-summary > form.dialog-form {
     padding: 0.875rem;
   }
+}
+
+.account-color-picker {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.account-color-picker input[type="color"] {
+  appearance: none;
+  width: 48px;
+  height: 44px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: transparent;
+  cursor: pointer;
+}
+.account-color-picker input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.account-color-picker input[type="color"]::-webkit-color-swatch {
+  border: 0;
+  border-radius: 6px;
+}
+.account-color-picker input[type="color"]::-moz-color-swatch {
+  border: 0;
+  border-radius: 6px;
+}
+.account-color-picker input[type="color"]:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }

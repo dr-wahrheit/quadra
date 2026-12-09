@@ -1,3 +1,4 @@
+import { accountColorStyle } from "./account-color-style";
 import { useState, type ReactNode } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Wallet, Shapes, LayoutDashboard, List, CheckCheck, Plus } from "lucide-react";
@@ -149,7 +150,8 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
         {movements.slice(0, shown).map((m) => (
           <li key={m.id} className="operating-movement">
             <span
-              className={`account-dot account-${accounts.find((a) => a.id === m.accountId)?.color}`}
+              className="account-dot"
+              style={accountColorStyle(accounts.find((a) => a.id === m.accountId)?.color)}
             />
             <div>
               <strong>{m.description}</strong>
@@ -465,7 +467,11 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
               {accounts
                 .filter((a) => !detail || a.id === detail)
                 .map((a) => (
-                  <section className={`account-page-summary account-${a.color}`} key={a.id}>
+                  <section
+                    className="account-page-summary"
+                    style={accountColorStyle(a.color)}
+                    key={a.id}
+                  >
                     <span className="account-dot" />
                     <h2>
                       <Link to="/conti/$accountId" params={{ accountId: a.id }}>

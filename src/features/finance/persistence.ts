@@ -20,7 +20,10 @@ const accountInputSchema = z
     id,
     name: z.string().trim().min(1).max(120),
     short: z.string().trim().min(1).max(10),
-    color: z.enum(["mps", "n26", "satispay", "remunerato", "santander", "coop", "cash"]),
+    color: z.union([
+      z.enum(["mps", "n26", "satispay", "remunerato", "santander", "coop", "cash"]),
+      z.string().regex(/^#[0-9a-fA-F]{6}$/, "Usa un colore nel formato #RRGGBB"),
+    ]),
     currency: z.literal("EUR"),
     role,
     access: z.enum(["immediata", "differita", "vincolata"]),
