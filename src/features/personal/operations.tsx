@@ -1,3 +1,4 @@
+import { AccountIcon } from "./account-icon";
 import { accountColorStyle } from "./account-color-style";
 import { useState, type ReactNode } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
@@ -149,10 +150,9 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
       <ul className="personal-items">
         {movements.slice(0, shown).map((m) => (
           <li key={m.id} className="operating-movement">
-            <span
-              className="account-dot"
-              style={accountColorStyle(accounts.find((a) => a.id === m.accountId)?.color)}
-            />
+            {accounts.find((a) => a.id === m.accountId) && (
+              <AccountIcon account={accounts.find((a) => a.id === m.accountId)!} />
+            )}
             <div>
               <strong>{m.description}</strong>
               <p className="form-help">
@@ -472,7 +472,7 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
                     style={accountColorStyle(a.color)}
                     key={a.id}
                   >
-                    <span className="account-dot" />
+                    <AccountIcon account={a} />
                     <h2>
                       <Link to="/conti/$accountId" params={{ accountId: a.id }}>
                         {a.name}

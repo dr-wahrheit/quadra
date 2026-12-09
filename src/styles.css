@@ -1999,3 +1999,19 @@
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
+
+.account-access-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  color: var(--account-color);
+  background: color-mix(in oklab, var(--account-color) 12%, var(--card));
+}
+.operating-movement .account-access-icon {
+  width: 30px;
+  height: 30px;
+}

@@ -1,3 +1,4 @@
+import { AccountIcon } from "./account-icon";
 import { AccountColorField } from "./account-color";
 import { accountColorStyle } from "./account-color-style";
 import { PersonalOperations } from "./operations";
@@ -652,7 +653,7 @@ function AccountSetup({ state, send, disabled }: SetupProps) {
           .filter((a) => !a.archived)
           .map((a) => (
             <li key={a.id}>
-              <span className="account-dot" style={accountColorStyle(a.color)} />
+              <AccountIcon account={a} />
               <span className="setup-item-name">{a.name}</span>
               <strong>{euro(a.openingBalanceCents / 100, 2)}</strong>
               <div className="setup-account-actions">
@@ -1438,7 +1439,7 @@ function PersonalSummary({ state }: { state: PersistentWorkspace }) {
           .map((a) => (
             <article key={a.id} className="personal-account" style={accountColorStyle(a.color)}>
               <div className="account-identity">
-                <span className="account-mark">{a.short}</span>
+                <AccountIcon account={a} />
                 <strong>{a.name}</strong>
               </div>
               <div className="account-balance amount">
