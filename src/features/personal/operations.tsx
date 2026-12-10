@@ -1,3 +1,4 @@
+import { PersonalFormDialog } from "./form-dialog";
 import { FundContributionsSummary, FundContributionSettings } from "./fund-contributions";
 import { PaymentSettings, PaymentActivity, PaymentHistory } from "./payment-tools";
 import { AccountIcon } from "./account-icon";
@@ -20,11 +21,12 @@ type Props = {
   send: (operation: FinanceCommand["operation"]) => Promise<boolean>;
   disabled: boolean;
   summary: ReactNode;
+  saveError?: string | undefined;
 };
 const money = (cents: number) => euro(cents / 100, 2);
 const date = (value: string) =>
   new Intl.DateTimeFormat("it-IT", { timeZone: "UTC" }).format(new Date(`${value}T12:00:00Z`));
-export function PersonalOperations({ state, send, disabled, summary }: Props) {
+export function PersonalOperations({ state, send, disabled, summary, saveError }: Props) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const page = pathname.startsWith("/conti")
     ? "accounts"
@@ -38,6 +40,7 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
   const accounts = state.accounts.filter((a) => !a.archived),
     funds = state.funds.filter((f) => !f.archived);
   const detail = pathname.startsWith("/conti/") ? decodeURIComponent(pathname.slice(7)) : null;
+  const [operationDialog, setOperationDialog] = useState<string | null>(null);
   const [editor, setEditor] = useState(false),
     [error, setError] = useState(""),
     [filter, setFilter] = useState(detail ?? ""),
@@ -59,42 +62,46 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
   const end = new Date(`${personalToday()}T12:00:00Z`);
   end.setUTCDate(end.getUTCDate() + 29);
   const dues = [
-    ...state.liabilities.flatMap((l) =>
-      l.installments
-        .filter((i) => !active.some((m) => m.installmentId === i.id))
-        .map((i) => ({
-          key: `i:${i.id}`,
-          label: l.description,
-          accountId: i.accountId,
-          fundId: i.fundId,
-          amount: i.amountCents,
-          due: i.dueDate,
-          installmentId: i.id,
-          recurringId: null,
-          occurrenceDate: null,
-        })),
-    ),
-    ...state.recurringRules.flatMap((r) =>
-      recurringDates(r.firstDate, personalToday(), end.toISOString().slice(0, 10))
-        .filter(
-          (d) =>
-            !active.some((m) => m.recurringId === r.id && m.occurrenceDate === d) &&
-            !state.cardPurchases.some(
-              (p) => !p.voidedAt && p.recurringId === r.id && p.occurrenceDate === d,
-            ),
-        )
-        .map((d) => ({
-          key: `r:${r.id}:${d}`,
-          label: r.description,
-          accountId: r.accountId,
-          fundId: r.fundId,
-          amount: r.amountCents,
-          due: d,
-          installmentId: null,
-          recurringId: r.id,
-          occurrenceDate: d,
-        })),
-    ),
+    ...state.liabilities
+      .filter((l) => !l.archived)
+      .flatMap((l) =>
+        l.installments
+          .filter((i) => !active.some((m) => m.installmentId === i.id))
+          .map((i) => ({
+            key: `i:${i.id}`,
+            label: l.description,
+            accountId: i.accountId,
+            fundId: i.fundId,
+            amount: i.amountCents,
+            due: i.dueDate,
+            installmentId: i.id,
+            recurringId: null,
+            occurrenceDate: null,
+          })),
+      ),
+    ...state.recurringRules
+      .filter((r) => !r.archived)
+      .flatMap((r) =>
+        recurringDates(r.firstDate, personalToday(), end.toISOString().slice(0, 10), r.frequency)
+          .filter(
+            (d) =>
+              !active.some((m) => m.recurringId === r.id && m.occurrenceDate === d) &&
+              !state.cardPurchases.some(
+                (p) => !p.voidedAt && p.recurringId === r.id && p.occurrenceDate === d,
+              ),
+          )
+          .map((d) => ({
+            key: `r:${r.id}:${d}`,
+            label: r.description,
+            accountId: r.accountId,
+            fundId: r.fundId,
+            amount: r.amountCents,
+            due: d,
+            installmentId: null,
+            recurringId: r.id,
+            occurrenceDate: d,
+          })),
+      ),
   ].sort((a, b) => a.due.localeCompare(b.due));
   const due = dues.find((d) => d.key === payment);
   async function submit(
@@ -110,7 +117,11 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
         setEditor(false);
         setPayment("");
         setUndo(null);
-      }
+        setOperationDialog(null);
+      } else
+        setError(
+          saveError || "Salvataggio non riuscito. Chiudi il modulo per verificare la richiesta.",
+        );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Dati non validi.");
     }
@@ -239,6 +250,7 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
         <Button
           disabled={disabled || !accounts.length}
           onClick={() => {
+            setError("");
             setEditor((v) => !v);
             setPayment("");
           }}
@@ -247,15 +259,20 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
           Nuovo movimento
         </Button>
       </div>
-      {error && (
+      {error && !editor && !undo && !operationDialog && (
         <p className="form-error" role="alert">
           {error}
         </p>
       )}
       <fieldset className="setup-editor" disabled={disabled} aria-label="Operazioni personali">
         {editor && (
-          <section className="account-page-summary">
-            <h2>Registra un movimento</h2>
+          <PersonalFormDialog
+            open={editor}
+            onOpenChange={setEditor}
+            title="Registra un movimento"
+            disabled={disabled}
+            error={error || saveError}
+          >
             <form
               className="dialog-form"
               onSubmit={(e) =>
@@ -464,11 +481,18 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
               </p>
               <Button>Salva movimento</Button>
             </form>
-          </section>
+          </PersonalFormDialog>
         )}
         {undo && (
-          <section className="consequence">
-            <h2>Storna movimento</h2>
+          <PersonalFormDialog
+            open={Boolean(undo)}
+            onOpenChange={(open) => {
+              if (!open) setUndo(null);
+            }}
+            title="Storna movimento"
+            disabled={disabled}
+            error={error || saveError}
+          >
             <p>
               Il movimento originale rimane nello storico. I suoi effetti vengono annullati,
               compresa l’eventuale copertura o scadenza pagata.
@@ -493,7 +517,7 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
                 Annulla
               </Button>
             </form>
-          </section>
+          </PersonalFormDialog>
         )}
         {page === "overview" && (
           <>
@@ -567,7 +591,14 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
                   </section>
                 ))}
             </div>
-            {!detail && <PaymentSettings state={state} send={send} disabled={disabled} />}
+            {!detail && (
+              <PaymentSettings
+                state={state}
+                send={send}
+                disabled={disabled}
+                saveError={saveError}
+              />
+            )}
             <PaymentActivity
               state={state}
               send={send}
@@ -593,60 +624,85 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
                 Registra il prelievo: non viene inviato alcun ordine alla banca. Il denaro diventa
                 disponibile per le spese solo dopo la conferma di arrivo.
               </p>
-              <form
-                className="dialog-form"
-                onSubmit={(e) =>
-                  submit(e, (d) => ({
-                    type: "requestReserveTransfer",
-                    transferId: crypto.randomUUID(),
-                    accountId: String(d.get("source")),
-                    destinationId: String(d.get("destination")),
-                    amountCents: parseEuroInput(String(d.get("amount"))),
-                    expectedDate: String(d.get("expected")) || null,
-                  }))
-                }
+              <Button
+                variant="outline"
+                disabled={disabled}
+                onClick={() => {
+                  setError("");
+                  setOperationDialog("reserve");
+                }}
               >
-                <label className="field">
-                  Dalla riserva
-                  <select name="source" className="form-select" required>
-                    {accounts
-                      .filter((a) => a.role === "riserva")
-                      .map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                <label className="field">
-                  Al conto per le spese
-                  <select name="destination" className="form-select" required>
-                    {accounts
-                      .filter((a) => a.role === "operativo")
-                      .map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                <label className="field">
-                  Importo da prelevare (€)
-                  <input className="form-input" name="amount" inputMode="decimal" required />
-                </label>
-                <label className="field">
-                  Arrivo previsto (facoltativo)
-                  <input name="expected" type="date" className="form-input" min={personalToday()} />
-                </label>
-                <Button
-                  disabled={
-                    !accounts.some((a) => a.role === "riserva") ||
-                    !accounts.some((a) => a.role === "operativo")
+                <Plus size={16} /> Nuovo prelievo
+              </Button>
+              <PersonalFormDialog
+                open={operationDialog === "reserve"}
+                onOpenChange={(open) => {
+                  if (!open) setOperationDialog(null);
+                }}
+                title="Preleva dalla riserva"
+                disabled={disabled}
+                error={error || saveError}
+              >
+                <form
+                  className="dialog-form"
+                  onSubmit={(e) =>
+                    submit(e, (d) => ({
+                      type: "requestReserveTransfer",
+                      transferId: crypto.randomUUID(),
+                      accountId: String(d.get("source")),
+                      destinationId: String(d.get("destination")),
+                      amountCents: parseEuroInput(String(d.get("amount"))),
+                      expectedDate: String(d.get("expected")) || null,
+                    }))
                   }
                 >
-                  Registra richiesta
-                </Button>
-              </form>
+                  <label className="field">
+                    Dalla riserva
+                    <select name="source" className="form-select" required>
+                      {accounts
+                        .filter((a) => a.role === "riserva")
+                        .map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    Al conto per le spese
+                    <select name="destination" className="form-select" required>
+                      {accounts
+                        .filter((a) => a.role === "operativo")
+                        .map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    Importo da prelevare (€)
+                    <input className="form-input" name="amount" inputMode="decimal" required />
+                  </label>
+                  <label className="field">
+                    Arrivo previsto (facoltativo)
+                    <input
+                      name="expected"
+                      type="date"
+                      className="form-input"
+                      min={personalToday()}
+                    />
+                  </label>
+                  <Button
+                    disabled={
+                      !accounts.some((a) => a.role === "riserva") ||
+                      !accounts.some((a) => a.role === "operativo")
+                    }
+                  >
+                    Registra richiesta
+                  </Button>
+                </form>
+              </PersonalFormDialog>
               <ul className="personal-items">
                 {state.reserveTransfers.map((t) => (
                   <li key={t.id}>
@@ -729,27 +785,47 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
                 send={send}
                 disabled={disabled}
               />
-              <form
-                className="dialog-form"
-                onSubmit={(e) =>
-                  submit(e, (d) => ({
-                    type: "allocateFund",
-                    fundId: f.id,
-                    amountCents: parseEuroInput(String(d.get("amount"))),
-                    date: personalToday(),
-                  }))
-                }
+              <Button
+                variant="outline"
+                disabled={disabled}
+                onClick={() => {
+                  setError("");
+                  setOperationDialog(`fund:${f.id}`);
+                }}
               >
-                <label className="field">
-                  Importo da accantonare o liberare (€)
-                  <input name="amount" className="form-input" inputMode="decimal" required />
-                </label>
-                <p className="form-help">
-                  Positivo per accantonare, negativo per liberare denaro. I saldi dei conti non
-                  cambiano.
-                </p>
-                <Button>Salva accantonamento</Button>
-              </form>
+                <Plus size={16} /> Gestisci accantonamento
+              </Button>
+              <PersonalFormDialog
+                open={operationDialog === `fund:${f.id}`}
+                onOpenChange={(open) => {
+                  if (!open) setOperationDialog(null);
+                }}
+                title={`Accantonamento · ${f.name}`}
+                disabled={disabled}
+                error={error || saveError}
+              >
+                <form
+                  className="dialog-form"
+                  onSubmit={(e) =>
+                    submit(e, (d) => ({
+                      type: "allocateFund",
+                      fundId: f.id,
+                      amountCents: parseEuroInput(String(d.get("amount"))),
+                      date: personalToday(),
+                    }))
+                  }
+                >
+                  <label className="field">
+                    Importo da accantonare o liberare (€)
+                    <input name="amount" className="form-input" inputMode="decimal" required />
+                  </label>
+                  <p className="form-help">
+                    Positivo per accantonare, negativo per liberare denaro. I saldi dei conti non
+                    cambiano.
+                  </p>
+                  <Button>Salva accantonamento</Button>
+                </form>
+              </PersonalFormDialog>
               <details>
                 <summary>Storico del salvadanaio</summary>
                 <ul className="personal-items">
@@ -798,52 +874,74 @@ export function PersonalOperations({ state, send, disabled, summary }: Props) {
                 La verifica registra il saldo osservato oggi. Una differenza aggiorna il saldo
                 ricostruito e rimane nello storico.
               </p>
-              <form
-                className="dialog-form"
-                onSubmit={(e) =>
-                  submit(e, (d) => ({
-                    type: "reconcile",
-                    accountId: String(d.get("account")),
-                    observedCents: parseEuroInput(String(d.get("observed"))),
-                    reason: String(d.get("reason")),
-                  }))
-                }
+              <Button
+                variant="outline"
+                disabled={disabled || !accounts.length}
+                onClick={() => {
+                  setError("");
+                  setOperationDialog("reconcile");
+                }}
               >
-                <label className="field">
-                  Conto da verificare
-                  <select
-                    className="form-select"
-                    name="account"
-                    value={source}
-                    onChange={(e) => setSource(e.target.value)}
-                  >
-                    {accounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <p>
-                  Saldo in Quadra:{" "}
-                  <strong>{selected ? money(accountBalanceCents(state, selected.id)) : "—"}</strong>
-                </p>
-                <label className="field">
-                  Saldo osservato (€)
-                  <input name="observed" inputMode="decimal" className="form-input" required />
-                </label>
-                <label className="field">
-                  Nota della verifica
-                  <input
-                    name="reason"
-                    className="form-input"
-                    required
-                    maxLength={500}
-                    placeholder="Es. saldo letto nell’app della banca"
-                  />
-                </label>
-                <Button>Conferma verifica</Button>
-              </form>
+                <Plus size={16} /> Nuova verifica
+              </Button>
+              <PersonalFormDialog
+                open={operationDialog === "reconcile"}
+                onOpenChange={(open) => {
+                  if (!open) setOperationDialog(null);
+                }}
+                title="Verifica saldo"
+                disabled={disabled}
+                error={error || saveError}
+              >
+                <form
+                  className="dialog-form"
+                  onSubmit={(e) =>
+                    submit(e, (d) => ({
+                      type: "reconcile",
+                      accountId: String(d.get("account")),
+                      observedCents: parseEuroInput(String(d.get("observed"))),
+                      reason: String(d.get("reason")),
+                    }))
+                  }
+                >
+                  <label className="field">
+                    Conto da verificare
+                    <select
+                      className="form-select"
+                      name="account"
+                      value={source}
+                      onChange={(e) => setSource(e.target.value)}
+                    >
+                      {accounts.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <p>
+                    Saldo in Quadra:{" "}
+                    <strong>
+                      {selected ? money(accountBalanceCents(state, selected.id)) : "—"}
+                    </strong>
+                  </p>
+                  <label className="field">
+                    Saldo osservato (€)
+                    <input name="observed" inputMode="decimal" className="form-input" required />
+                  </label>
+                  <label className="field">
+                    Nota della verifica
+                    <input
+                      name="reason"
+                      className="form-input"
+                      required
+                      maxLength={500}
+                      placeholder="Es. saldo letto nell’app della banca"
+                    />
+                  </label>
+                  <Button>Conferma verifica</Button>
+                </form>
+              </PersonalFormDialog>
             </section>
             <section className="account-page-summary">
               <h2>Verifiche precedenti</h2>

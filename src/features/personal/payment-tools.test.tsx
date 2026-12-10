@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { PaymentActivity, PaymentSettings } from "./payment-tools";
 import { PersonalOperations } from "./operations";
 import {
@@ -203,4 +203,47 @@ it("inserisce i due periodi della carta con importi e scadenze distinti", async 
     ["closed", 20000, "2026-12-15"],
     ["current", 8000, "2027-01-15"],
   ]);
+});
+
+it("apre la carta in modale e annulla senza creare registrazioni", async () => {
+  const version = stored.version;
+  render(<Host />);
+  const add = screen.getByRole("button", { name: "Aggiungi carta di credito" });
+  expect(screen.queryByLabelText("Nome carta")).not.toBeInTheDocument();
+  fireEvent.click(add);
+  const dialog = screen.getByRole("dialog", { name: "Nuova carta a saldo" });
+  fireEvent.change(within(dialog).getByLabelText("Nome carta"), {
+    target: { value: "Non salvata" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Annulla" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(stored.version).toBe(version);
+  expect(stored.creditCards).toEqual([]);
+  await waitFor(() => expect(add).toHaveFocus());
+});
+it("mantiene visibile il fallimento del salvataggio e consente di chiudere per verificare la richiesta", async () => {
+  const send = vi.fn(async () => false);
+  const view = render(
+    <PaymentSettings
+      state={stored}
+      disabled={false}
+      send={send}
+      saveError="Esito non confermato"
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Aggiungi carta di credito" }));
+  fireEvent.change(screen.getByLabelText("Nome carta"), { target: { value: "Carta" } });
+  fireEvent.click(screen.getByRole("button", { name: "Salva carta" }));
+  await waitFor(() =>
+    expect(within(screen.getByRole("dialog")).getByRole("alert")).toHaveTextContent(
+      "Esito non confermato",
+    ),
+  );
+  view.rerender(
+    <PaymentSettings state={stored} disabled={true} send={send} saveError="Esito non confermato" />,
+  );
+  expect(screen.getByLabelText("Nome carta")).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Chiudi" })).not.toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Chiudi" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });

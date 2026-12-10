@@ -79,6 +79,7 @@ describe("Primo utilizzo personale", () => {
     render(<PersonalSpace />);
     await screen.findByRole("heading", { name: "Configura il tuo spazio" });
     fireEvent.click(screen.getByRole("button", { name: "2. Salvadanai" }));
+    fireEvent.click(screen.getByRole("button", { name: "Aggiungi salvadanaio" }));
     fireEvent.change(screen.getByLabelText("Nome del salvadanaio"), {
       target: { value: "Biciclette" },
     });
@@ -159,6 +160,7 @@ describe("Primo utilizzo personale", () => {
     render(<PersonalSpace />);
     await screen.findByRole("heading", { name: "Configura il tuo spazio" });
     expect(screen.queryByText("Satispay disponibile")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Aggiungi conto" }));
     fireEvent.change(screen.getByLabelText("Nome del conto"), {
       target: { value: "Conto personale" },
     });
@@ -251,6 +253,7 @@ describe("Primo utilizzo personale", () => {
     render(<PersonalSpace />);
     await screen.findByRole("heading", { name: "Configura il tuo spazio" });
     fireEvent.click(screen.getByRole("button", { name: "3. Rate" }));
+    fireEvent.click(screen.getByRole("button", { name: "Aggiungi finanziamento" }));
     fireEvent.change(screen.getByLabelText("Finanziatore"), { target: { value: "Test" } });
     fireEvent.change(screen.getByLabelText("Descrizione"), { target: { value: "Finanziamento" } });
     fireEvent.change(screen.getByLabelText("Importo rata 1 (€)"), { target: { value: "99" } });
@@ -280,6 +283,8 @@ describe("Primo utilizzo personale", () => {
       "2027-02-28",
       "2027-03-31",
     ]);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Aggiungi finanziamento" }));
     expect(screen.getByRole("checkbox", { name: "Rate tutte uguali" })).not.toBeChecked();
   });
   it("registra rate con importi e date distinti tramite righe del modulo", async () => {
@@ -310,6 +315,7 @@ describe("Primo utilizzo personale", () => {
     render(<PersonalSpace />);
     await screen.findByRole("heading", { name: "Configura il tuo spazio" });
     fireEvent.click(screen.getByRole("button", { name: "3. Rate" }));
+    fireEvent.click(screen.getByRole("button", { name: "Aggiungi finanziamento" }));
     fireEvent.change(screen.getByLabelText("Finanziatore"), { target: { value: "Klarna" } });
     fireEvent.change(screen.getByLabelText("Descrizione"), { target: { value: "Acquisto" } });
     fireEvent.change(screen.getByLabelText("Data rata 1"), { target: { value: "2026-12-10" } });
@@ -328,6 +334,7 @@ describe("Primo utilizzo personale", () => {
     mocks.save.mockRejectedValueOnce(new Error("Esito non confermato"));
     render(<PersonalSpace />);
     await screen.findByRole("heading", { name: "Configura il tuo spazio" });
+    fireEvent.click(screen.getByRole("button", { name: "Aggiungi conto" }));
     fireEvent.change(screen.getByLabelText("Nome del conto"), {
       target: { value: "Conto personale" },
     });
@@ -335,6 +342,10 @@ describe("Primo utilizzo personale", () => {
     fireEvent.click(screen.getByRole("button", { name: "Salva conto" }));
     await screen.findByText("Operazione da confermare");
     expect(screen.getByRole("button", { name: "Salva conto" })).toBeDisabled();
+    expect(within(screen.getByRole("dialog")).getByRole("alert")).toHaveTextContent(
+      "Esito non confermato",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Chiudi" }));
     fireEvent.click(screen.getByRole("button", { name: "Verifica e riprova" }));
     await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
     expect(mocks.save.mock.calls[0]?.[1]).toEqual(mocks.save.mock.calls[1]?.[1]);
@@ -502,6 +513,7 @@ it("salva quota e salvadanaio insieme senza accantonare durante il setup", async
   );
   render(<PersonalSpace />);
   fireEvent.click(await screen.findByRole("button", { name: "2. Salvadanai" }));
+  fireEvent.click(screen.getByRole("button", { name: "Aggiungi salvadanaio" }));
   fireEvent.change(screen.getByLabelText("Nome del salvadanaio"), {
     target: { value: "Gas automatico" },
   });
@@ -524,6 +536,8 @@ it("salva quota e salvadanaio insieme senza accantonare durante il setup", async
   expect(workspace.fundEntries).toEqual([]);
   expect(persistentFundBalanceCents(workspace, workspace.funds[0]!.id)).toBe(1000);
   expect(mocks.save).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Aggiungi salvadanaio" }));
   expect(screen.getByRole("checkbox", { name: "Accantonamento automatico" })).not.toBeChecked();
 });
 it("accantona all’apertura e non duplica la quota riaprendo lo spazio", async () => {
@@ -588,4 +602,242 @@ it("accantona all’apertura e non duplica la quota riaprendo lo spazio", async 
   await screen.findByRole("heading", { name: "Il tuo denaro, oggi", level: 1 });
   expect(workspace.fundEntries).toHaveLength(1);
   expect(mocks.save).toHaveBeenCalledTimes(1);
+});
+
+it("apre il conto su richiesta e annulla senza salvare, ripristinando il focus", async () => {
+  render(<PersonalSpace />);
+  const add = await screen.findByRole("button", { name: "Aggiungi conto" });
+  expect(screen.queryByLabelText("Nome del conto")).not.toBeInTheDocument();
+  fireEvent.click(add);
+  const dialog = screen.getByRole("dialog", { name: "Nuovo conto" });
+  fireEvent.change(within(dialog).getByLabelText("Nome del conto"), {
+    target: { value: "Non salvato" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Annulla" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  await waitFor(() => expect(add).toHaveFocus());
+  expect(mocks.save).not.toHaveBeenCalled();
+  fireEvent.click(add);
+  expect(screen.getByLabelText("Nome del conto")).toHaveValue("");
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
+it("crea un abbonamento annuale dalla modale e annulla senza salvare", async () => {
+  workspace = applyFinanceCommand(
+    workspace,
+    {
+      id: "account",
+      workspaceId: workspace.id,
+      expectedVersion: 0,
+      operation: {
+        type: "createAccount",
+        account: {
+          id: "a",
+          name: "Banca",
+          short: "B",
+          color: "mps",
+          currency: "EUR",
+          role: "operativo",
+          access: "immediata",
+          openingDate: workspace.startDate,
+          openingBalanceCents: 100000,
+        },
+      },
+    },
+    "owner",
+    "2026-12-02",
+  );
+  render(<PersonalSpace />);
+  fireEvent.click(await screen.findByRole("button", { name: "4. Ricorrenze" }));
+  expect(screen.queryByLabelText("Descrizione")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Aggiungi ricorrenza" }));
+  fireEvent.change(screen.getByLabelText("Descrizione"), { target: { value: "Da scartare" } });
+  fireEvent.click(screen.getByRole("button", { name: "Chiudi senza salvare" }));
+  expect(mocks.save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Aggiungi ricorrenza" }));
+  expect(screen.getByLabelText("Descrizione")).toHaveValue("");
+  fireEvent.change(screen.getByLabelText("Descrizione"), {
+    target: { value: "Abbonamento annuale" },
+  });
+  fireEvent.change(screen.getByLabelText("Frequenza", { exact: true }), {
+    target: { value: "yearly" },
+  });
+  fireEvent.change(screen.getByLabelText("Importo per scadenza (€)"), { target: { value: "120" } });
+  fireEvent.change(screen.getByLabelText("Prima scadenza"), { target: { value: "2027-01-15" } });
+  fireEvent.click(screen.getByRole("button", { name: "Salva ricorrenza" }));
+  await screen.findByText("Abbonamento annuale");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(workspace.recurringRules[0]).toMatchObject({ frequency: "yearly", amountCents: 12000 });
+  expect(screen.getByText("Ogni anno il 15 gennaio")).toBeInTheDocument();
+});
+
+it("modifica il finanziamento in modale e richiede conferma per eliminarlo", async () => {
+  workspace = applyFinanceCommand(
+    workspace,
+    {
+      id: "loan-account",
+      workspaceId: workspace.id,
+      expectedVersion: workspace.version,
+      operation: {
+        type: "createAccount",
+        account: {
+          id: "a",
+          name: "Banca",
+          short: "B",
+          color: "mps",
+          currency: "EUR",
+          role: "operativo",
+          access: "immediata",
+          openingDate: workspace.startDate,
+          openingBalanceCents: 100000,
+        },
+      },
+    },
+    "owner",
+    "2026-12-02",
+  );
+  workspace = applyFinanceCommand(
+    workspace,
+    {
+      id: "loan-create",
+      workspaceId: workspace.id,
+      expectedVersion: workspace.version,
+      operation: {
+        type: "createLiability",
+        liability: {
+          id: "loan",
+          provider: "Klarna",
+          description: "Acquisto",
+          installments: [
+            { id: "i1", amountCents: 5000, dueDate: "2026-12-10", accountId: "a", fundId: null },
+            { id: "i2", amountCents: 6000, dueDate: "2027-01-15", accountId: "a", fundId: null },
+          ],
+        },
+      },
+    },
+    "owner",
+    "2026-12-02",
+  );
+  render(<PersonalSpace />);
+  fireEvent.click(await screen.findByRole("button", { name: "3. Rate" }));
+  fireEvent.click(screen.getByRole("button", { name: "Modifica finanziamento Acquisto" }));
+  expect(screen.getByRole("dialog", { name: "Modifica Acquisto" })).toBeInTheDocument();
+  expect(screen.getByLabelText("Finanziatore")).toHaveValue("Klarna");
+  expect(screen.getByLabelText("Importo rata 2 (€)")).toHaveValue("60.00");
+  fireEvent.change(screen.getByLabelText("Descrizione"), { target: { value: "Computer" } });
+  fireEvent.change(screen.getByLabelText("Importo rata 1 (€)"), { target: { value: "55" } });
+  fireEvent.click(screen.getByRole("button", { name: "Salva modifiche" }));
+  await screen.findByText("Computer");
+  expect(workspace.liabilities).toHaveLength(1);
+  expect(workspace.liabilities[0]?.installments.map((i) => [i.id, i.amountCents])).toEqual([
+    ["i1", 5500],
+    ["i2", 6000],
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Elimina finanziamento Computer" }));
+  expect(screen.getByRole("button", { name: "Conferma eliminazione" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Chiudi senza salvare" }));
+  expect(workspace.liabilities[0]?.archived).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Elimina finanziamento Computer" }));
+  fireEvent.click(screen.getByRole("button", { name: "Conferma eliminazione" }));
+  await waitFor(() => expect(workspace.liabilities[0]?.archived).toBe(true));
+  expect(
+    screen.queryByRole("button", { name: "Modifica finanziamento Computer" }),
+  ).not.toBeInTheDocument();
+  expect(workspace.accounts[0]?.openingBalanceCents).toBe(100000);
+  expect(persistentAvailability(workspace, "2026-12-02").debtCents).toBe(0);
+});
+
+it("precompila la ricorrenza annuale, salva le modifiche e conferma l’eliminazione", async () => {
+  workspace = applyFinanceCommand(
+    workspace,
+    {
+      id: "rec-account",
+      workspaceId: workspace.id,
+      expectedVersion: workspace.version,
+      operation: {
+        type: "createAccount",
+        account: {
+          id: "a",
+          name: "Banca",
+          short: "B",
+          color: "mps",
+          currency: "EUR",
+          role: "operativo",
+          access: "immediata",
+          openingDate: workspace.startDate,
+          openingBalanceCents: 100000,
+        },
+      },
+    },
+    "owner",
+    "2026-12-02",
+  );
+  workspace = applyFinanceCommand(
+    workspace,
+    {
+      id: "rec-fund",
+      workspaceId: workspace.id,
+      expectedVersion: workspace.version,
+      operation: {
+        type: "createFund",
+        fund: { id: "f", name: "Abbonamenti", role: "operativo", targetCents: 0, targetDate: null },
+      },
+    },
+    "owner",
+    "2026-12-02",
+  );
+  workspace = applyFinanceCommand(
+    workspace,
+    {
+      id: "rec-create",
+      workspaceId: workspace.id,
+      expectedVersion: workspace.version,
+      operation: {
+        type: "createRecurring",
+        rule: {
+          id: "subscription",
+          description: "Abbonamento",
+          amountCents: 9900,
+          frequency: "yearly",
+          accountId: "a",
+          fundId: "f",
+          firstDate: "2027-01-15",
+        },
+      },
+    },
+    "owner",
+    "2026-12-02",
+  );
+  render(<PersonalSpace />);
+  fireEvent.click(await screen.findByRole("button", { name: "4. Ricorrenze" }));
+  fireEvent.click(screen.getByRole("button", { name: "Modifica ricorrenza Abbonamento" }));
+  expect(screen.getByLabelText("Frequenza", { exact: true })).toHaveValue("yearly");
+  expect(screen.getByLabelText("Prima scadenza")).toHaveValue("2027-01-15");
+  expect(screen.getByLabelText("Importo per scadenza (€)")).toHaveValue("99.00");
+  expect(screen.getByLabelText("Salvadanaio di copertura")).toHaveValue("f");
+  fireEvent.change(screen.getByLabelText("Descrizione"), { target: { value: "Netflix" } });
+  fireEvent.change(screen.getByLabelText("Frequenza", { exact: true }), {
+    target: { value: "monthly" },
+  });
+  fireEvent.change(screen.getByLabelText("Importo per scadenza (€)"), { target: { value: "15" } });
+  fireEvent.click(screen.getByRole("button", { name: "Salva modifiche" }));
+  await screen.findByText("Netflix");
+  expect(workspace.recurringRules).toHaveLength(1);
+  expect(workspace.recurringRules[0]).toMatchObject({
+    id: "subscription",
+    frequency: "monthly",
+    amountCents: 1500,
+    fundId: "f",
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Elimina ricorrenza Netflix" }));
+  fireEvent.click(screen.getByRole("button", { name: "Chiudi senza salvare" }));
+  expect(workspace.recurringRules[0]?.archived).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Elimina ricorrenza Netflix" }));
+  fireEvent.click(screen.getByRole("button", { name: "Conferma eliminazione" }));
+  await waitFor(() => expect(workspace.recurringRules[0]?.archived).toBe(true));
+  expect(
+    screen.queryByRole("button", { name: "Modifica ricorrenza Netflix" }),
+  ).not.toBeInTheDocument();
+  expect(workspace.accounts[0]?.openingBalanceCents).toBe(100000);
 });

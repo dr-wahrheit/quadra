@@ -138,6 +138,7 @@ describe("Schermate operative personali", () => {
   it("accantona senza cambiare il saldo fisico", async () => {
     route.pathname = "/fondi";
     render(<Host />);
+    fireEvent.click(screen.getByRole("button", { name: "Gestisci accantonamento" }));
     fireEvent.change(screen.getByLabelText("Importo da accantonare o liberare (€)"), {
       target: { value: "25" },
     });
@@ -148,6 +149,7 @@ describe("Schermate operative personali", () => {
   it("riconcilia il saldo osservato e conserva la verifica", async () => {
     route.pathname = "/verifica";
     render(<Host />);
+    fireEvent.click(screen.getByRole("button", { name: "Nuova verifica" }));
     fireEvent.change(screen.getByLabelText("Saldo osservato (€)"), { target: { value: "1010" } });
     fireEvent.change(screen.getByLabelText("Nota della verifica"), {
       target: { value: "App banca" },

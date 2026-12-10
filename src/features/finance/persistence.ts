@@ -69,6 +69,7 @@ const openingEntrySchema = z
 export const liabilitySchema = z
   .object({
     id,
+    archived: z.boolean().optional(),
     provider: z.string().trim().min(1).max(120),
     description: z.string().trim().min(1).max(200),
     installments: z
@@ -89,12 +90,13 @@ export const liabilitySchema = z
 export const recurringSchema = z
   .object({
     id,
+    archived: z.boolean().optional(),
     description: z.string().trim().min(1).max(200),
     amountCents: centsSchema.positive(),
     accountId: id,
     fundId: id.nullable(),
     firstDate: dateSchema,
-    frequency: z.literal("monthly"),
+    frequency: z.enum(["monthly", "yearly"]),
   })
   .strict();
 export const creditCardSchema = z
@@ -296,8 +298,32 @@ export const setupCommandSchema = z
         .strict(),
       z.object({ type: z.literal("removeSetupFund"), fundId: id }).strict(),
       z.object({ type: z.literal("allocateOpening"), entry: openingEntrySchema }).strict(),
-      z.object({ type: z.literal("createLiability"), liability: liabilitySchema }).strict(),
-      z.object({ type: z.literal("createRecurring"), rule: recurringSchema }).strict(),
+      z
+        .object({
+          type: z.literal("createLiability"),
+          liability: liabilitySchema.omit({ archived: true }),
+        })
+        .strict(),
+      z
+        .object({
+          type: z.literal("updateSetupLiability"),
+          liability: liabilitySchema.omit({ archived: true }),
+        })
+        .strict(),
+      z.object({ type: z.literal("removeSetupLiability"), liabilityId: id }).strict(),
+      z
+        .object({
+          type: z.literal("createRecurring"),
+          rule: recurringSchema.omit({ archived: true }),
+        })
+        .strict(),
+      z
+        .object({
+          type: z.literal("updateSetupRecurring"),
+          rule: recurringSchema.omit({ archived: true }),
+        })
+        .strict(),
+      z.object({ type: z.literal("removeSetupRecurring"), recurringId: id }).strict(),
       z.object({ type: z.literal("completeSetup") }).strict(),
     ]),
   })
@@ -568,7 +594,12 @@ export function monthlyInstallmentDates(firstDate: string, count: number): strin
     dateSchema.parse(monthlyDate(firstDate, index)),
   );
 }
-export function recurringDates(firstDate: string, from: string, to: string): string[] {
+export function recurringDates(
+  firstDate: string,
+  from: string,
+  to: string,
+  frequency: "monthly" | "yearly" = "monthly",
+): string[] {
   dateSchema.parse(firstDate);
   dateSchema.parse(from);
   dateSchema.parse(to);
@@ -579,7 +610,8 @@ export function recurringDates(firstDate: string, from: string, to: string): str
       Number(firstDate.slice(5, 7)),
   );
   const dates: string[] = [];
-  for (let i = offset; ; i++) {
+  const step = frequency === "yearly" ? 12 : 1;
+  for (let i = Math.floor(offset / step) * step; ; i += step) {
     const date = monthlyDate(firstDate, i);
     if (date > to) break;
     if (date >= from) dates.push(date);
@@ -782,19 +814,21 @@ export function liabilityBalances(state: PersistentWorkspace) {
       .map((m) => m.installmentId)
       .filter((id): id is string => id !== null),
   );
-  return state.liabilities.map((liability) => {
-    const installments = [...liability.installments]
-      .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.id.localeCompare(b.id))
-      .map((installment) => ({ ...installment, paid: paid.has(installment.id) }));
-    const remaining = installments.filter((i) => !i.paid);
-    return {
-      liability,
-      installments,
-      remainingCount: remaining.length,
-      next: remaining[0] ?? null,
-      outstandingCents: safeNumber(remaining.reduce((sum, i) => sum + BigInt(i.amountCents), 0n)),
-    };
-  });
+  return state.liabilities
+    .filter((l) => !l.archived)
+    .map((liability) => {
+      const installments = [...liability.installments]
+        .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.id.localeCompare(b.id))
+        .map((installment) => ({ ...installment, paid: paid.has(installment.id) }));
+      const remaining = installments.filter((i) => !i.paid);
+      return {
+        liability,
+        installments,
+        remainingCount: remaining.length,
+        next: remaining[0] ?? null,
+        outstandingCents: safeNumber(remaining.reduce((sum, i) => sum + BigInt(i.amountCents), 0n)),
+      };
+    });
 }
 export function creditCardBalances(state: PersistentWorkspace) {
   const statements = creditCardStatements(state);
@@ -868,11 +902,13 @@ export function paymentAccountForecast(state: PersistentWorkspace, today: string
     const p = topUpPreview(state, rule, today);
     if (p.occurrenceDate <= until) add(rule.accountId, p.amountCents);
   }
-  for (const installment of state.liabilities.flatMap((l) => l.installments))
+  for (const installment of state.liabilities
+    .filter((l) => !l.archived)
+    .flatMap((l) => l.installments))
     if (installment.dueDate <= until && !movements.some((m) => m.installmentId === installment.id))
       add(installment.accountId, installment.amountCents);
-  for (const rule of state.recurringRules)
-    for (const occurrence of recurringDates(rule.firstDate, today, until))
+  for (const rule of state.recurringRules.filter((r) => !r.archived))
+    for (const occurrence of recurringDates(rule.firstDate, today, until, rule.frequency))
       if (
         !movements.some((m) => m.recurringId === rule.id && m.occurrenceDate === occurrence) &&
         !state.cardPurchases.some(
@@ -913,19 +949,22 @@ export function persistentAvailability(state: PersistentWorkspace, today: string
   for (const f of state.funds.filter((f) => !f.archived))
     funds[f.role] += BigInt(cover.get(f.id) ?? 0);
   const installments = state.liabilities
+    .filter((l) => !l.archived)
     .flatMap((l) => l.installments)
     .filter((i) => !movements.some((m) => m.installmentId === i.id));
-  const recurring = state.recurringRules.flatMap((rule) =>
-    recurringDates(rule.firstDate, today, end.toISOString().slice(0, 10))
-      .filter(
-        (date) =>
-          !movements.some((m) => m.recurringId === rule.id && m.occurrenceDate === date) &&
-          !state.cardPurchases.some(
-            (p) => !p.voidedAt && p.recurringId === rule.id && p.occurrenceDate === date,
-          ),
-      )
-      .map((date) => ({ ...rule, dueDate: date })),
-  );
+  const recurring = state.recurringRules
+    .filter((r) => !r.archived)
+    .flatMap((rule) =>
+      recurringDates(rule.firstDate, today, end.toISOString().slice(0, 10), rule.frequency)
+        .filter(
+          (date) =>
+            !movements.some((m) => m.recurringId === rule.id && m.occurrenceDate === date) &&
+            !state.cardPurchases.some(
+              (p) => !p.voidedAt && p.recurringId === rule.id && p.occurrenceDate === date,
+            ),
+        )
+        .map((date) => ({ ...rule, dueDate: date })),
+    );
   for (const item of [
     ...installments.sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
     ...recurring.sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
@@ -1008,6 +1047,7 @@ function recordMovement(
     throw new Error("Saldo fondo insufficiente");
   if (m.installmentId) {
     const installment = state.liabilities
+      .filter((l) => !l.archived)
       .flatMap((l) => l.installments)
       .find((i) => i.id === m.installmentId);
     if (
@@ -1023,12 +1063,12 @@ function recordMovement(
   if (Boolean(m.recurringId) !== Boolean(m.occurrenceDate))
     throw new Error("Ricorrenza e scadenza devono essere indicate insieme");
   if (m.recurringId) {
-    const rule = state.recurringRules.find((r) => r.id === m.recurringId);
+    const rule = state.recurringRules.find((r) => r.id === m.recurringId && !r.archived);
     if (
       !rule ||
       rule.accountId !== m.accountId ||
       rule.fundId !== m.fundId ||
-      !recurringDates(rule.firstDate, m.occurrenceDate!, m.occurrenceDate!).length
+      !recurringDates(rule.firstDate, m.occurrenceDate!, m.occurrenceDate!, rule.frequency).length
     )
       throw new Error("Scadenza ricorrente non corrispondente");
     if (
@@ -1183,8 +1223,10 @@ export function applyFinanceCommand(
       )
         throw new Error("Lo spazio ha uno storico: la data di partenza non può essere modificata");
       if (
-        state.liabilities.some((l) => l.installments.some((i) => i.dueDate < op.startDate)) ||
-        state.recurringRules.some((r) => r.firstDate < op.startDate) ||
+        state.liabilities.some(
+          (l) => !l.archived && l.installments.some((i) => i.dueDate < op.startDate),
+        ) ||
+        state.recurringRules.some((r) => !r.archived && r.firstDate < op.startDate) ||
         state.topUpRules.some((r) => r.firstDate < op.startDate) ||
         state.fundContributionRules.some((r) => r.active && r.firstDate < op.startDate) ||
         state.cardPurchases.some((p) => !p.voidedAt && p.dueDate < op.startDate)
@@ -1239,9 +1281,12 @@ export function applyFinanceCommand(
         throw new Error("Il conto è collegato a carte o reintegri operativi");
       const before = persistentAvailability(state, today);
       state.accounts[index] = { ...op.account, archived: false };
-      for (const rule of state.recurringRules.filter((r) => r.accountId === previous.id))
+      for (const rule of state.recurringRules.filter(
+        (r) => !r.archived && r.accountId === previous.id,
+      ))
         checkReferences(state, previous.id, rule.fundId);
       for (const installment of state.liabilities
+        .filter((l) => !l.archived)
         .flatMap((l) => l.installments)
         .filter((i) => i.accountId === previous.id))
         checkReferences(state, previous.id, installment.fundId);
@@ -1263,8 +1308,10 @@ export function applyFinanceCommand(
         state.topUpRules.some(
           (r) => r.accountId === account.id || r.destinationId === account.id,
         ) ||
-        state.recurringRules.some((r) => r.accountId === account.id) ||
-        state.liabilities.some((l) => l.installments.some((i) => i.accountId === account.id))
+        state.recurringRules.some((r) => !r.archived && r.accountId === account.id) ||
+        state.liabilities.some(
+          (l) => !l.archived && l.installments.some((i) => i.accountId === account.id),
+        )
       )
         throw new Error("Il conto ha rate o ricorrenze collegate e non può essere rimosso");
       const before = persistentAvailability(state, today);
@@ -1296,9 +1343,12 @@ export function applyFinanceCommand(
       const previousBalance = persistentFundBalanceCents(state, previous.id);
       const previousRole = previous.role;
       Object.assign(previous, op.fund);
-      for (const rule of state.recurringRules.filter((r) => r.fundId === previous.id))
+      for (const rule of state.recurringRules.filter(
+        (r) => !r.archived && r.fundId === previous.id,
+      ))
         checkReferences(state, rule.accountId, previous.id);
       for (const installment of state.liabilities
+        .filter((l) => !l.archived)
         .flatMap((l) => l.installments)
         .filter((i) => i.fundId === previous.id))
         checkReferences(state, installment.accountId, previous.id);
@@ -1328,8 +1378,10 @@ export function applyFinanceCommand(
         state.cardPurchases.some((p) => p.fundId === fund.id) ||
         state.movements.some((m) => m.fundId === fund.id) ||
         state.fundEntries.some((e) => e.fundId === fund.id) ||
-        state.recurringRules.some((r) => r.fundId === fund.id) ||
-        state.liabilities.some((l) => l.installments.some((i) => i.fundId === fund.id))
+        state.recurringRules.some((r) => !r.archived && r.fundId === fund.id) ||
+        state.liabilities.some(
+          (l) => !l.archived && l.installments.some((i) => i.fundId === fund.id),
+        )
       )
         throw new Error(
           "Il salvadanaio ha rate, ricorrenze o movimenti collegati e non può essere rimosso",
@@ -1343,6 +1395,43 @@ export function applyFinanceCommand(
       addOpeningEntry(state, op.entry);
       break;
     }
+    case "updateSetupLiability":
+    case "removeSetupLiability": {
+      const liabilityId = op.type === "updateSetupLiability" ? op.liability.id : op.liabilityId;
+      const index = state.liabilities.findIndex((l) => l.id === liabilityId && !l.archived);
+      if (index < 0) throw new Error("Finanziamento non trovato");
+      if (
+        state.movements.length ||
+        state.fundEntries.length ||
+        state.snapshots.length ||
+        state.corrections.length ||
+        state.reserveTransfers.length ||
+        state.cardPurchases.some((p) => p.origin !== "opening") ||
+        state.cardSettlements.length ||
+        state.topUpTransfers.length
+      )
+        throw new Error(
+          "Lo spazio ha uno storico: il finanziamento non può essere modificato o eliminato",
+        );
+      if (op.type === "removeSetupLiability") {
+        state.liabilities[index]!.archived = true;
+        break;
+      }
+      const ids = new Set(
+        state.liabilities
+          .filter((l) => l.id !== liabilityId)
+          .flatMap((l) => l.installments.map((i) => i.id)),
+      );
+      for (const installment of op.liability.installments) {
+        if (ids.has(installment.id)) throw new Error("Rata già presente");
+        ids.add(installment.id);
+        if (installment.dueDate < state.startDate)
+          throw new Error("Indica scadenze dalla data di partenza");
+        checkReferences(state, installment.accountId, installment.fundId);
+      }
+      state.liabilities[index] = { ...op.liability, archived: false };
+      break;
+    }
     case "createLiability": {
       if (state.liabilities.some((l) => l.id === op.liability.id))
         throw new Error("Finanziamento già presente");
@@ -1350,9 +1439,38 @@ export function applyFinanceCommand(
       for (const i of op.liability.installments) {
         if (ids.has(i.id)) throw new Error("Rata già presente");
         ids.add(i.id);
+        if (i.dueDate < state.startDate) throw new Error("Indica scadenze dalla data di partenza");
         checkReferences(state, i.accountId, i.fundId);
       }
-      state.liabilities.push(op.liability);
+      state.liabilities.push({ ...op.liability, archived: false });
+      break;
+    }
+    case "updateSetupRecurring":
+    case "removeSetupRecurring": {
+      const recurringId = op.type === "updateSetupRecurring" ? op.rule.id : op.recurringId;
+      const index = state.recurringRules.findIndex((r) => r.id === recurringId && !r.archived);
+      if (index < 0) throw new Error("Ricorrenza non trovata");
+      if (
+        state.movements.length ||
+        state.fundEntries.length ||
+        state.snapshots.length ||
+        state.corrections.length ||
+        state.reserveTransfers.length ||
+        state.cardPurchases.some((p) => p.origin !== "opening") ||
+        state.cardSettlements.length ||
+        state.topUpTransfers.length
+      )
+        throw new Error(
+          "Lo spazio ha uno storico: la ricorrenza non può essere modificata o eliminata",
+        );
+      if (op.type === "removeSetupRecurring") {
+        state.recurringRules[index]!.archived = true;
+        break;
+      }
+      checkReferences(state, op.rule.accountId, op.rule.fundId);
+      if (op.rule.firstDate < state.startDate)
+        throw new Error("Indica la prima scadenza dalla data di partenza");
+      state.recurringRules[index] = { ...op.rule, archived: false };
       break;
     }
     case "createRecurring":
@@ -1361,7 +1479,7 @@ export function applyFinanceCommand(
       checkReferences(state, op.rule.accountId, op.rule.fundId);
       if (op.rule.firstDate < state.startDate)
         throw new Error("Indica la prima scadenza dalla data di partenza");
-      state.recurringRules.push(op.rule);
+      state.recurringRules.push({ ...op.rule, archived: false });
       break;
     case "completeSetup": {
       if (!state.accounts.some((a) => !a.archived)) throw new Error("Inserisci almeno un conto");
@@ -1526,12 +1644,13 @@ export function applyFinanceCommand(
       if (Boolean(p.recurringId) !== Boolean(p.occurrenceDate))
         throw new Error("Ricorrenza e scadenza devono essere indicate insieme");
       if (p.recurringId) {
-        const rule = state.recurringRules.find((r) => r.id === p.recurringId);
+        const rule = state.recurringRules.find((r) => r.id === p.recurringId && !r.archived);
         if (
           !rule ||
           rule.accountId !== card.accountId ||
           rule.fundId !== p.fundId ||
-          !recurringDates(rule.firstDate, p.occurrenceDate!, p.occurrenceDate!).length
+          !recurringDates(rule.firstDate, p.occurrenceDate!, p.occurrenceDate!, rule.frequency)
+            .length
         )
           throw new Error("Scadenza ricorrente non corrispondente alla carta");
         if (

@@ -2088,3 +2088,105 @@
 .fund-contribution-settings {
   margin-block: 16px;
 }
+
+.personal-form-dialog {
+  display: flex;
+  flex-direction: column;
+  max-width: 680px;
+  overflow: hidden;
+}
+.personal-form-dialog > div:first-child {
+  flex-shrink: 0;
+  padding-right: 32px;
+  text-align: left;
+}
+.personal-form-dialog > form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px;
+  margin: -2px;
+}
+.modal-form-fields {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.modal-form-actions {
+  position: sticky;
+  bottom: -2px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: 12px 2px;
+  border-top: 1px solid var(--border);
+  background: var(--card);
+}
+@media (max-width: 767px) {
+  .personal-form-dialog {
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: 100dvh;
+    --tw-translate-x: 0px;
+    --tw-translate-y: 0px;
+    translate: 0px 0px;
+    transform: none;
+    border: 0;
+    border-radius: 0;
+    padding: max(24px, env(safe-area-inset-top)) 20px max(16px, env(safe-area-inset-bottom));
+  }
+  .personal-form-dialog > form {
+    flex: 1;
+  }
+  .modal-form-actions {
+    margin-top: auto;
+  }
+}
+@media (max-width: 600px) {
+  .personal-form-dialog .form-two {
+    grid-template-columns: 1fr;
+  }
+}
+
+.personal-form-dialog > button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  top: max(8px, env(safe-area-inset-top));
+  right: 8px;
+}
+
+.personal-dialog-body {
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 2px;
+  border: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.personal-dialog-body > .dialog-form {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.personal-form-dialog > .personal-dialog-body + button {
+  position: static;
+  width: auto;
+  height: 40px;
+  flex-shrink: 0;
+}
+@media (max-width: 767px) {
+  .personal-dialog-body {
+    flex: 1;
+  }
+}

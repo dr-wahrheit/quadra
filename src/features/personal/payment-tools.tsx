@@ -1,5 +1,13 @@
+import { PersonalFormDialog } from "./form-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
 import { accountColorStyle } from "./account-color-style";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { CreditCard, Pencil, Plus, Repeat2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +26,7 @@ type Props = {
   state: PersistentWorkspace;
   send: (op: FinanceCommand["operation"]) => Promise<boolean>;
   disabled: boolean;
+  saveError?: string | undefined;
 };
 const money = (n: number) => euro(n / 100, 2);
 const date = (d: string) =>
@@ -162,7 +171,7 @@ function LiabilitySummaryCard({
 }
 
 export function LiabilitySummary({ state }: { state: PersistentWorkspace }) {
-  if (!state.liabilities.length) return null;
+  if (!state.liabilities.some((l) => !l.archived)) return null;
   return (
     <section className="liability-summary" aria-label="Riepilogo finanziamenti">
       <h3 className="mt-6 mb-3">Finanziamenti</h3>
@@ -179,11 +188,13 @@ export function LiabilitySummary({ state }: { state: PersistentWorkspace }) {
   );
 }
 
-export function PaymentSettings({ state, send, disabled }: Props) {
+export function PaymentSettings({ state, send, disabled, saveError }: Props) {
   const accounts = state.accounts.filter((a) => !a.archived && a.role === "operativo");
   const [cardEditor, setCardEditor] = useState<string | null>(null);
   const [ruleEditor, setRuleEditor] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [failed, setFailed] = useState(false);
+  const cardOpener = useRef<HTMLButtonElement | null>(null);
   const card = state.creditCards.find((c) => c.id === cardEditor);
   const openingDebts = state.cardPurchases.filter(
     (p) => p.cardId === card?.id && p.origin === "opening" && !p.voidedAt,
@@ -212,13 +223,14 @@ export function PaymentSettings({ state, send, disabled }: Props) {
         }
       }
       if (await send(op(data))) close();
+      else setFailed(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Dati non validi");
     }
   }
   return (
     <>
-      {error && (
+      {error && !cardEditor && !ruleEditor && (
         <p className="form-error" role="alert">
           {error}
         </p>
@@ -246,7 +258,12 @@ export function PaymentSettings({ state, send, disabled }: Props) {
                 variant="ghost"
                 size="icon"
                 aria-label={`Modifica carta ${c.name}`}
-                onClick={() => setCardEditor(c.id)}
+                onClick={(event) => {
+                  cardOpener.current = event.currentTarget;
+                  setError("");
+                  setFailed(false);
+                  setCardEditor(c.id);
+                }}
                 disabled={disabled}
               >
                 <Pencil size={18} />
@@ -257,184 +274,225 @@ export function PaymentSettings({ state, send, disabled }: Props) {
         <Button
           variant="outline"
           disabled={disabled || !accounts.length}
-          onClick={() => {
+          onClick={(event) => {
+            cardOpener.current = event.currentTarget;
+            setFailed(false);
             setCardEditor("new");
             setError("");
           }}
         >
           <Plus size={16} /> Aggiungi carta di credito
         </Button>
-        {cardEditor && (
-          <form
-            key={cardEditor}
-            className="dialog-form payment-config-form"
-            onSubmit={(e) =>
-              submit(
-                e,
-                (d) => ({
-                  type: "saveCreditCard",
-                  card: {
-                    id: card?.id ?? crypto.randomUUID(),
-                    name: String(d.get("name")),
-                    accountId: String(d.get("account")),
-                    closingDay: Number(d.get("closing")),
-                    paymentDay: Number(d.get("payment")),
-                    active: d.get("active") === "on",
-                  },
-                  openingDebt: null,
-                  ...(canEditOpening
-                    ? {
-                        openingDebts: (["closed", "current"] as const).flatMap((period) => {
-                          const amount = String(d.get(`opening-${period}`)).trim();
-                          const amountCents = amount ? parseEuroInput(amount) : 0;
-                          return amountCents > 0
-                            ? [
-                                {
-                                  id:
-                                    (period === "closed" ? closedDebt : currentDebt)?.id ??
-                                    crypto.randomUUID(),
-                                  amountCents,
-                                  dueDate: String(d.get(`openingDue-${period}`)),
-                                  period,
-                                },
-                              ]
-                            : [];
-                        }),
-                      }
-                    : {}),
-                }),
-                () => setCardEditor(null),
-              )
-            }
+        <Dialog
+          open={Boolean(cardEditor)}
+          onOpenChange={(value) => {
+            if (!value) setCardEditor(null);
+          }}
+        >
+          <DialogContent
+            className="personal-form-dialog"
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              cardOpener.current?.focus();
+            }}
           >
-            <h3>{card ? `Modifica ${card.name}` : "Nuova carta a saldo"}</h3>
-            <label className="field">
-              Nome carta
-              <input
-                name="name"
-                className="form-input"
-                required
-                maxLength={120}
-                defaultValue={card?.name}
-              />
-            </label>
-            <label className="field">
-              Conto di addebito
-              <select name="account" className="form-select" defaultValue={card?.accountId}>
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="form-two">
-              <label className="field">
-                Giorno chiusura estratto conto
-                <input
-                  name="closing"
-                  className="form-input"
-                  type="number"
-                  min="1"
-                  max="31"
-                  required
-                  defaultValue={card?.closingDay ?? 31}
-                />
-              </label>
-              <label className="field">
-                Giorno addebito nel mese successivo
-                <input
-                  name="payment"
-                  className="form-input"
-                  type="number"
-                  min="1"
-                  max="31"
-                  required
-                  defaultValue={card?.paymentDay ?? 15}
-                />
-              </label>
-            </div>
-            <p className="form-help">
-              La chiusura include gli acquisti di quel giorno. Nei mesi più corti si usa l’ultimo
-              giorno. Le modifiche al calendario valgono per i nuovi acquisti; quelli registrati
-              mantengono le proprie scadenze. Il plafond non entra nel denaro disponibile.
-            </p>
-            {canEditOpening && (
-              <div className="opening-card-periods">
-                <h3>Situazione della carta al {date(state.startDate)}</h3>
-                <p className="form-help">
-                  Inserisci separatamente i due periodi già compresi nella situazione iniziale.
-                  Entrambi impegnano denaro, ciascuno alla propria scadenza. Lascia vuoto o indica
-                  zero se non hai importi da riportare.
-                </p>
-                {closedDebt && !closedDebt.openingPeriod && (
+            <DialogHeader>
+              <DialogTitle>{card ? `Modifica ${card.name}` : "Nuova carta a saldo"}</DialogTitle>
+              <DialogDescription>
+                Definisci il conto di addebito e il calendario della carta.
+              </DialogDescription>
+            </DialogHeader>
+            {cardEditor && (
+              <form
+                key={cardEditor}
+                className="dialog-form"
+                onSubmit={(e) =>
+                  submit(
+                    e,
+                    (d) => ({
+                      type: "saveCreditCard",
+                      card: {
+                        id: card?.id ?? crypto.randomUUID(),
+                        name: String(d.get("name")),
+                        accountId: String(d.get("account")),
+                        closingDay: Number(d.get("closing")),
+                        paymentDay: Number(d.get("payment")),
+                        active: d.get("active") === "on",
+                      },
+                      openingDebt: null,
+                      ...(canEditOpening
+                        ? {
+                            openingDebts: (["closed", "current"] as const).flatMap((period) => {
+                              const amount = String(d.get(`opening-${period}`)).trim();
+                              const amountCents = amount ? parseEuroInput(amount) : 0;
+                              return amountCents > 0
+                                ? [
+                                    {
+                                      id:
+                                        (period === "closed" ? closedDebt : currentDebt)?.id ??
+                                        crypto.randomUUID(),
+                                      amountCents,
+                                      dueDate: String(d.get(`openingDue-${period}`)),
+                                      period,
+                                    },
+                                  ]
+                                : [];
+                            }),
+                          }
+                        : {}),
+                    }),
+                    () => setCardEditor(null),
+                  )
+                }
+              >
+                <fieldset className="modal-form-fields" disabled={disabled}>
+                  <label className="field">
+                    Nome carta
+                    <input
+                      name="name"
+                      className="form-input"
+                      required
+                      maxLength={120}
+                      defaultValue={card?.name}
+                    />
+                  </label>
+                  <label className="field">
+                    Conto di addebito
+                    <select name="account" className="form-select" defaultValue={card?.accountId}>
+                      {accounts.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="form-two">
+                    <label className="field">
+                      Giorno chiusura estratto conto
+                      <input
+                        name="closing"
+                        className="form-input"
+                        type="number"
+                        min="1"
+                        max="31"
+                        required
+                        defaultValue={card?.closingDay ?? 31}
+                      />
+                    </label>
+                    <label className="field">
+                      Giorno addebito nel mese successivo
+                      <input
+                        name="payment"
+                        className="form-input"
+                        type="number"
+                        min="1"
+                        max="31"
+                        required
+                        defaultValue={card?.paymentDay ?? 15}
+                      />
+                    </label>
+                  </div>
                   <p className="form-help">
-                    Il precedente importo unico è riportato nell’estratto già chiuso. Verifica che
-                    appartenga a quel periodo e, se serve, separalo dalle spese in corso.
+                    La chiusura include gli acquisti di quel giorno. Nei mesi più corti si usa
+                    l’ultimo giorno. Le modifiche al calendario valgono per i nuovi acquisti; quelli
+                    registrati mantengono le proprie scadenze. Il plafond non entra nel denaro
+                    disponibile.
                   </p>
-                )}
-                {(["closed", "current"] as const).map((period) => {
-                  const debt = period === "closed" ? closedDebt : currentDebt;
-                  return (
-                    <div key={period} className="opening-card-period">
-                      <h4>
-                        {period === "closed"
-                          ? "Estratto conto già chiuso e ancora da pagare"
-                          : "Spese del periodo in corso già effettuate alla partenza"}
-                      </h4>
+                  {canEditOpening && (
+                    <div className="opening-card-periods">
+                      <h3>Situazione della carta al {date(state.startDate)}</h3>
                       <p className="form-help">
-                        {period === "closed"
-                          ? "L’importo dell’ultimo estratto conto, già definito e ancora da addebitare sul conto bancario."
-                          : `Gli acquisti del periodo aperto già inclusi nella situazione del ${date(state.startDate)}, che saranno addebitati con il prossimo estratto.`}
+                        Inserisci separatamente i due periodi già compresi nella situazione
+                        iniziale. Entrambi impegnano denaro, ciascuno alla propria scadenza. Lascia
+                        vuoto o indica zero se non hai importi da riportare.
                       </p>
-                      <div className="form-two">
-                        <label className="field">
-                          {period === "closed"
-                            ? "Importo estratto già chiuso (€)"
-                            : "Importo periodo in corso alla partenza (€)"}
-                          <input
-                            name={`opening-${period}`}
-                            defaultValue={debt ? (debt.amountCents / 100).toFixed(2) : ""}
-                            className="form-input"
-                            inputMode="decimal"
-                            placeholder="Facoltativo"
-                          />
-                        </label>
-                        <label className="field">
-                          {period === "closed"
-                            ? "Data addebito estratto già chiuso"
-                            : "Data addebito periodo in corso"}
-                          <input
-                            name={`openingDue-${period}`}
-                            defaultValue={debt?.dueDate}
-                            className="form-input"
-                            type="date"
-                            min={state.startDate}
-                          />
-                        </label>
-                      </div>
+                      {closedDebt && !closedDebt.openingPeriod && (
+                        <p className="form-help">
+                          Il precedente importo unico è riportato nell’estratto già chiuso. Verifica
+                          che appartenga a quel periodo e, se serve, separalo dalle spese in corso.
+                        </p>
+                      )}
+                      {(["closed", "current"] as const).map((period) => {
+                        const debt = period === "closed" ? closedDebt : currentDebt;
+                        return (
+                          <div key={period} className="opening-card-period">
+                            <h4>
+                              {period === "closed"
+                                ? "Estratto conto già chiuso e ancora da pagare"
+                                : "Spese del periodo in corso già effettuate alla partenza"}
+                            </h4>
+                            <p className="form-help">
+                              {period === "closed"
+                                ? "L’importo dell’ultimo estratto conto, già definito e ancora da addebitare sul conto bancario."
+                                : `Gli acquisti del periodo aperto già inclusi nella situazione del ${date(state.startDate)}, che saranno addebitati con il prossimo estratto.`}
+                            </p>
+                            <div className="form-two">
+                              <label className="field">
+                                {period === "closed"
+                                  ? "Importo estratto già chiuso (€)"
+                                  : "Importo periodo in corso alla partenza (€)"}
+                                <input
+                                  name={`opening-${period}`}
+                                  defaultValue={debt ? (debt.amountCents / 100).toFixed(2) : ""}
+                                  className="form-input"
+                                  inputMode="decimal"
+                                  placeholder="Facoltativo"
+                                />
+                              </label>
+                              <label className="field">
+                                {period === "closed"
+                                  ? "Data addebito estratto già chiuso"
+                                  : "Data addebito periodo in corso"}
+                                <input
+                                  name={`openingDue-${period}`}
+                                  defaultValue={debt?.dueDate}
+                                  className="form-input"
+                                  type="date"
+                                  min={state.startDate}
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        );
+                      })}
+                      <p className="form-help">
+                        Non sommare importi con scadenze diverse e non registrarli anche come
+                        finanziamenti. Gli acquisti già compresi qui non vanno reinseriti nei
+                        Movimenti: registrerai solo quelli successivi, non inclusi nella situazione
+                        iniziale.
+                      </p>
                     </div>
-                  );
-                })}
-                <p className="form-help">
-                  Non sommare importi con scadenze diverse e non registrarli anche come
-                  finanziamenti. Gli acquisti già compresi qui non vanno reinseriti nei Movimenti:
-                  registrerai solo quelli successivi, non inclusi nella situazione iniziale.
-                </p>
-              </div>
+                  )}
+                  <label className="payment-checkbox">
+                    <input
+                      type="checkbox"
+                      name="active"
+                      aria-describedby="card-active-help"
+                      defaultChecked={card?.active ?? true}
+                    />{" "}
+                    Usa questa carta per registrare nuove spese
+                  </label>
+                  <p className="form-help" id="card-active-help">
+                    Se disattivata, gli importi ancora da pagare restano conteggiati.
+                  </p>
+                  {(error || failed) && (
+                    <p className="form-error" role="alert">
+                      {error ||
+                        saveError ||
+                        "Salvataggio non riuscito. Chiudi il modulo per verificare eventuali operazioni in sospeso."}
+                    </p>
+                  )}
+                </fieldset>
+                <div className="modal-form-actions">
+                  <Button disabled={disabled}>Salva carta</Button>
+                  <Button type="button" variant="ghost" onClick={() => setCardEditor(null)}>
+                    Annulla
+                  </Button>
+                </div>
+              </form>
             )}
-            <label className="payment-checkbox">
-              <input type="checkbox" name="active" defaultChecked={card?.active ?? true} /> Carta
-              attiva per nuovi acquisti
-            </label>
-            <div className="flex gap-2">
-              <Button disabled={disabled}>Salva carta</Button>
-              <Button type="button" variant="ghost" onClick={() => setCardEditor(null)}>
-                Annulla
-              </Button>
-            </div>
-          </form>
-        )}
+          </DialogContent>
+        </Dialog>
       </section>
       <section className="account-page-summary payment-settings">
         <h2>
@@ -462,7 +520,11 @@ export function PaymentSettings({ state, send, disabled }: Props) {
                 size="icon"
                 disabled={disabled}
                 aria-label={`Modifica reintegro ${r.name}`}
-                onClick={() => setRuleEditor(r.id)}
+                onClick={() => {
+                  setRuleEditor(r.id);
+                  setError("");
+                  setFailed(false);
+                }}
               >
                 <Pencil size={18} />
               </Button>
@@ -474,6 +536,7 @@ export function PaymentSettings({ state, send, disabled }: Props) {
           disabled={disabled || accounts.length < 2}
           onClick={() => {
             setRuleEditor("new");
+            setFailed(false);
             setError("");
           }}
         >
@@ -484,134 +547,149 @@ export function PaymentSettings({ state, send, disabled }: Props) {
             Servono due conti per le spese, per esempio banca e Satispay disponibile.
           </p>
         )}
-        {ruleEditor && (
-          <form
-            key={ruleEditor}
-            className="dialog-form payment-config-form"
-            onSubmit={(e) =>
-              submit(
-                e,
-                (d) => ({
-                  type: "saveTopUpRule",
-                  rule: {
-                    id: rule?.id ?? crypto.randomUUID(),
-                    name: String(d.get("name")),
-                    accountId: String(d.get("account")),
-                    destinationId: String(d.get("destination")),
-                    targetCents: parseEuroInput(String(d.get("target"))),
-                    minimumCents: parseEuroInput(String(d.get("minimum"))),
-                    firstDate: String(d.get("firstDate")),
-                    frequency: String(d.get("frequency")) as "weekly" | "monthly",
-                    active: d.get("active") === "on",
-                  },
-                }),
-                () => setRuleEditor(null),
-              )
-            }
-          >
-            <h3>{rule ? `Modifica ${rule.name}` : "Nuovo reintegro"}</h3>
-            <label className="field">
-              Nome reintegro
-              <input
-                name="name"
-                className="form-input"
-                maxLength={120}
-                required
-                defaultValue={rule?.name ?? "Ricarica Satispay"}
-              />
-            </label>
-            <div className="form-two">
+        <PersonalFormDialog
+          open={Boolean(ruleEditor)}
+          onOpenChange={(open) => {
+            if (!open) setRuleEditor(null);
+          }}
+          title={rule ? `Modifica ${rule.name}` : "Nuovo reintegro"}
+          disabled={disabled}
+          error={
+            error ||
+            (failed
+              ? saveError ||
+                "Salvataggio non riuscito. Chiudi il modulo per verificare la richiesta."
+              : undefined)
+          }
+        >
+          {ruleEditor && (
+            <form
+              key={ruleEditor}
+              className="dialog-form payment-config-form"
+              onSubmit={(e) =>
+                submit(
+                  e,
+                  (d) => ({
+                    type: "saveTopUpRule",
+                    rule: {
+                      id: rule?.id ?? crypto.randomUUID(),
+                      name: String(d.get("name")),
+                      accountId: String(d.get("account")),
+                      destinationId: String(d.get("destination")),
+                      targetCents: parseEuroInput(String(d.get("target"))),
+                      minimumCents: parseEuroInput(String(d.get("minimum"))),
+                      firstDate: String(d.get("firstDate")),
+                      frequency: String(d.get("frequency")) as "weekly" | "monthly",
+                      active: d.get("active") === "on",
+                    },
+                  }),
+                  () => setRuleEditor(null),
+                )
+              }
+            >
               <label className="field">
-                Conto di origine
-                <select
-                  name="account"
-                  className="form-select"
-                  defaultValue={rule?.accountId ?? accounts[0]?.id}
-                >
-                  {accounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                Conto da reintegrare
-                <select
-                  name="destination"
-                  className="form-select"
-                  defaultValue={rule?.destinationId ?? accounts[1]?.id}
-                >
-                  {accounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div className="form-two">
-              <label className="field">
-                Saldo obiettivo (€)
+                Nome reintegro
                 <input
-                  name="target"
-                  inputMode="decimal"
+                  name="name"
                   className="form-input"
+                  maxLength={120}
                   required
-                  defaultValue={((rule?.targetCents ?? 20000) / 100).toFixed(2)}
+                  defaultValue={rule?.name ?? "Ricarica Satispay"}
                 />
               </label>
-              <label className="field">
-                Soglia minima di ricarica (€)
-                <input
-                  name="minimum"
-                  inputMode="decimal"
-                  className="form-input"
-                  required
-                  defaultValue={((rule?.minimumCents ?? 500) / 100).toFixed(2)}
-                />
+              <div className="form-two">
+                <label className="field">
+                  Conto di origine
+                  <select
+                    name="account"
+                    className="form-select"
+                    defaultValue={rule?.accountId ?? accounts[0]?.id}
+                  >
+                    {accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  Conto da reintegrare
+                  <select
+                    name="destination"
+                    className="form-select"
+                    defaultValue={rule?.destinationId ?? accounts[1]?.id}
+                  >
+                    {accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div className="form-two">
+                <label className="field">
+                  Saldo obiettivo (€)
+                  <input
+                    name="target"
+                    inputMode="decimal"
+                    className="form-input"
+                    required
+                    defaultValue={((rule?.targetCents ?? 20000) / 100).toFixed(2)}
+                  />
+                </label>
+                <label className="field">
+                  Soglia minima di ricarica (€)
+                  <input
+                    name="minimum"
+                    inputMode="decimal"
+                    className="form-input"
+                    required
+                    defaultValue={((rule?.minimumCents ?? 500) / 100).toFixed(2)}
+                  />
+                </label>
+              </div>
+              <div className="form-two">
+                <label className="field">
+                  Frequenza reintegro
+                  <select
+                    name="frequency"
+                    className="form-select"
+                    defaultValue={rule?.frequency ?? "weekly"}
+                  >
+                    <option value="weekly">Settimanale</option>
+                    <option value="monthly">Mensile</option>
+                  </select>
+                </label>
+                <label className="field">
+                  Prima ricarica prevista
+                  <input
+                    name="firstDate"
+                    className="form-input"
+                    type="date"
+                    min={state.startDate}
+                    required
+                    defaultValue={rule?.firstDate}
+                  />
+                </label>
+              </div>
+              <p className="form-help">
+                Il calendario ripete il giorno scelto ogni settimana o mese. La stima tiene conto
+                del saldo e delle ricariche già in viaggio. Non vengono creati movimenti automatici.
+              </p>
+              <label className="payment-checkbox">
+                <input name="active" type="checkbox" defaultChecked={rule?.active ?? true} />{" "}
+                Reintegro attivo
               </label>
-            </div>
-            <div className="form-two">
-              <label className="field">
-                Frequenza reintegro
-                <select
-                  name="frequency"
-                  className="form-select"
-                  defaultValue={rule?.frequency ?? "weekly"}
-                >
-                  <option value="weekly">Settimanale</option>
-                  <option value="monthly">Mensile</option>
-                </select>
-              </label>
-              <label className="field">
-                Prima ricarica prevista
-                <input
-                  name="firstDate"
-                  className="form-input"
-                  type="date"
-                  min={state.startDate}
-                  required
-                  defaultValue={rule?.firstDate}
-                />
-              </label>
-            </div>
-            <p className="form-help">
-              Il calendario ripete il giorno scelto ogni settimana o mese. La stima tiene conto del
-              saldo e delle ricariche già in viaggio. Non vengono creati movimenti automatici.
-            </p>
-            <label className="payment-checkbox">
-              <input name="active" type="checkbox" defaultChecked={rule?.active ?? true} />{" "}
-              Reintegro attivo
-            </label>
-            <div className="flex gap-2">
-              <Button disabled={disabled}>Salva reintegro</Button>
-              <Button type="button" variant="ghost" onClick={() => setRuleEditor(null)}>
-                Annulla
-              </Button>
-            </div>
-          </form>
-        )}
+              <div className="flex gap-2">
+                <Button disabled={disabled}>Salva reintegro</Button>
+                <Button type="button" variant="ghost" onClick={() => setRuleEditor(null)}>
+                  Annulla
+                </Button>
+              </div>
+            </form>
+          )}
+        </PersonalFormDialog>
       </section>
     </>
   );
@@ -780,14 +858,21 @@ export function PaymentActivity({
         </section>
       )}
       {action && (
-        <section className="account-page-summary">
-          <h2>
-            {action.kind === "settle"
+        <PersonalFormDialog
+          open={Boolean(action)}
+          onOpenChange={(open) => {
+            if (!open) setAction(null);
+          }}
+          disabled={disabled}
+          error={error}
+          title={
+            action.kind === "settle"
               ? "Conferma addebito carta"
               : action.kind === "receive"
                 ? "Conferma accredito ricarica"
-                : "Registra ricarica tra conti"}
-          </h2>
+                : "Registra ricarica tra conti"
+          }
+        >
           <form
             key={JSON.stringify(action)}
             className="dialog-form"
@@ -822,6 +907,10 @@ export function PaymentActivity({
                           received: d.get("received") === "on",
                         };
                 if (await send(op)) setAction(null);
+                else
+                  setError(
+                    "Salvataggio non riuscito. Chiudi il modulo per verificare la richiesta.",
+                  );
               } catch (e) {
                 setError(e instanceof Error ? e.message : "Dati non validi");
               }
@@ -873,11 +962,6 @@ export function PaymentActivity({
                 defaultValue={today}
               />
             </label>
-            {error && (
-              <p className="form-error" role="alert">
-                {error}
-              </p>
-            )}
             <div className="flex gap-2">
               <Button disabled={disabled}>Conferma registrazione</Button>
               <Button type="button" variant="ghost" onClick={() => setAction(null)}>
@@ -885,7 +969,7 @@ export function PaymentActivity({
               </Button>
             </div>
           </form>
-        </section>
+        </PersonalFormDialog>
       )}
     </>
   );
@@ -902,6 +986,7 @@ export function PaymentHistory({
     type: "voidCardPurchase" | "voidCardSettlement" | "voidTopUp";
     id: string;
   } | null>(null);
+  const [error, setError] = useState("");
   const [shown, setShown] = useState(25);
   const pending = new Set(pendingCardPurchases(state).map((p) => p.id));
   const rows = [
@@ -993,40 +1078,51 @@ export function PaymentHistory({
           Mostra altre registrazioni
         </Button>
       )}
-      {voiding && (
-        <form
-          className="dialog-form consequence"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const reason = String(new FormData(e.currentTarget).get("reason"));
-            const op: FinanceCommand["operation"] =
-              voiding.type === "voidCardPurchase"
-                ? { type: voiding.type, purchaseId: voiding.id, reason }
-                : voiding.type === "voidCardSettlement"
-                  ? { type: voiding.type, settlementId: voiding.id, reason }
-                  : { type: voiding.type, transferId: voiding.id, reason };
-            if (await send(op)) setVoiding(null);
-          }}
-        >
-          <h3>Storna registrazione</h3>
-          <p>
-            Lo storico rimane conservato. Usa lo storno per correggere un inserimento, non per
-            registrare un rimborso del negoziante.
-          </p>
-          <label className="field">
-            Motivo dello storno
-            <input name="reason" className="form-input" required maxLength={500} />
-          </label>
-          <div className="flex gap-2">
-            <Button disabled={disabled} variant="destructive">
-              Conferma storno
-            </Button>
-            <Button type="button" variant="ghost" onClick={() => setVoiding(null)}>
-              Annulla
-            </Button>
-          </div>
-        </form>
-      )}
+      <PersonalFormDialog
+        open={Boolean(voiding)}
+        onOpenChange={(open) => {
+          if (!open) setVoiding(null);
+        }}
+        title="Storna registrazione"
+        error={error}
+        disabled={disabled}
+      >
+        {voiding && (
+          <form
+            className="dialog-form consequence"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const reason = String(new FormData(e.currentTarget).get("reason"));
+              const op: FinanceCommand["operation"] =
+                voiding.type === "voidCardPurchase"
+                  ? { type: voiding.type, purchaseId: voiding.id, reason }
+                  : voiding.type === "voidCardSettlement"
+                    ? { type: voiding.type, settlementId: voiding.id, reason }
+                    : { type: voiding.type, transferId: voiding.id, reason };
+              if (await send(op)) setVoiding(null);
+              else
+                setError("Salvataggio non riuscito. Chiudi il modulo per verificare la richiesta.");
+            }}
+          >
+            <p>
+              Lo storico rimane conservato. Usa lo storno per correggere un inserimento, non per
+              registrare un rimborso del negoziante.
+            </p>
+            <label className="field">
+              Motivo dello storno
+              <input name="reason" className="form-input" required maxLength={500} />
+            </label>
+            <div className="flex gap-2">
+              <Button disabled={disabled} variant="destructive">
+                Conferma storno
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => setVoiding(null)}>
+                Annulla
+              </Button>
+            </div>
+          </form>
+        )}
+      </PersonalFormDialog>
     </section>
   );
 }

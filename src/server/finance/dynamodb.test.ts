@@ -685,3 +685,102 @@ it("un solo dispositivo accantona la quota sulla stessa versione", async () => {
   expect(loaded.fundEntries).toHaveLength(1);
   expect(persistentFundBalanceCents(loaded, "race-fund")).toBe(3500);
 });
+
+it("ricarica la frequenza annuale e non duplica la regola al reinvio", async () => {
+  const { store, s } = await setup();
+  const input = command(s, {
+    type: "createRecurring",
+    rule: {
+      id: "annual",
+      description: "Abbonamento annuale",
+      amountCents: 9900,
+      accountId: "mps",
+      fundId: null,
+      firstDate: "2027-01-15",
+      frequency: "yearly",
+    },
+  });
+  await store.execute("owner", input, today);
+  await store.execute("owner", input, today);
+  const loaded = await store.load("owner", "space");
+  expect(loaded.recurringRules).toHaveLength(1);
+  expect(loaded.recurringRules[0]).toMatchObject({
+    frequency: "yearly",
+    amountCents: 9900,
+    firstDate: "2027-01-15",
+  });
+});
+
+it("salva modifica ed eliminazione del finanziamento con reinvii idempotenti", async () => {
+  const { store, io, s: initial } = await setup();
+  const loan = {
+    id: "loan-edit",
+    provider: "Klarna",
+    description: "Prima",
+    installments: [
+      { id: "edit-i", amountCents: 1000, dueDate: "2026-12-15", accountId: "mps", fundId: null },
+    ],
+  };
+  let s = await store.execute(
+    "owner",
+    command(initial, { type: "createLiability", liability: loan }),
+    today,
+  );
+  const edit = command(s, {
+    type: "updateSetupLiability",
+    liability: {
+      ...loan,
+      description: "Corretta",
+      installments: [{ ...loan.installments[0]!, amountCents: 2000 }],
+    },
+  });
+  s = await store.execute("owner", edit, today);
+  const writes = io.writes.length;
+  await store.execute("owner", edit, today);
+  expect(io.writes.length).toBe(writes);
+  let loaded = await store.load("owner", "space");
+  expect(loaded.liabilities[0]).toMatchObject({
+    description: "Corretta",
+    installments: [{ id: "edit-i", amountCents: 2000 }],
+  });
+  const remove = command(s, { type: "removeSetupLiability", liabilityId: loan.id });
+  await store.execute("owner", remove, today);
+  const afterRemove = io.writes.length;
+  await store.execute("owner", remove, today);
+  expect(io.writes.length).toBe(afterRemove);
+  loaded = await store.load("owner", "space");
+  expect(loaded.liabilities[0]?.archived).toBe(true);
+  expect(accountBalanceCents(loaded, "mps")).toBe(10000);
+});
+
+it("salva modifica ed eliminazione delle ricorrenze senza duplicare i reinvii", async () => {
+  const { store, io, s: initial } = await setup();
+  const rule = {
+    id: "recurring-edit",
+    description: "Abbonamento",
+    amountCents: 1500,
+    accountId: "mps",
+    fundId: null,
+    firstDate: "2026-12-10",
+    frequency: "monthly" as const,
+  };
+  let s = await store.execute("owner", command(initial, { type: "createRecurring", rule }), today);
+  const edit = command(s, {
+    type: "updateSetupRecurring",
+    rule: { ...rule, frequency: "yearly", amountCents: 9000 },
+  });
+  s = await store.execute("owner", edit, today);
+  const writes = io.writes.length;
+  await store.execute("owner", edit, today);
+  expect(io.writes.length).toBe(writes);
+  const edited = await store.load("owner", "space");
+  expect(edited.recurringRules[0]).toMatchObject({ frequency: "yearly", amountCents: 9000 });
+  const remove = command(s, { type: "removeSetupRecurring", recurringId: rule.id });
+  await store.execute("owner", remove, today);
+  const afterRemove = io.writes.length;
+  await store.execute("owner", remove, today);
+  expect(io.writes.length).toBe(afterRemove);
+  const loaded = await store.load("owner", "space");
+  expect(loaded.recurringRules[0]?.archived).toBe(true);
+  expect(accountBalanceCents(loaded, "mps")).toBe(10000);
+});

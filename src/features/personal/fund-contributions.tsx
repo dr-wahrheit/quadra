@@ -1,3 +1,4 @@
+import { PersonalFormDialog } from "./form-dialog";
 import { useState } from "react";
 import { PiggyBank } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -143,40 +144,47 @@ export function FundContributionSettings({
       >
         {plan ? "Modifica quota automatica" : "Imposta quota automatica"}
       </Button>
-      {editing && (
-        <form
-          className="dialog-form payment-config-form"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setError("");
-            try {
-              if (
-                await send({
-                  type: "setFundContribution",
-                  fundId,
-                  plan: readContributionPlan(new FormData(e.currentTarget), plan),
-                })
-              )
-                setEditing(false);
-            } catch (e) {
-              setError(e instanceof Error ? e.message : "Dati non validi");
-            }
-          }}
-        >
-          <FundContributionFields plan={plan} minDate={personalToday()} />
-          {error && (
-            <p className="form-error" role="alert">
-              {error}
-            </p>
-          )}
-          <div className="flex gap-2">
-            <Button disabled={disabled}>Salva quota automatica</Button>
-            <Button type="button" variant="ghost" onClick={() => setEditing(false)}>
-              Annulla
-            </Button>
-          </div>
-        </form>
-      )}
+      <PersonalFormDialog
+        open={editing}
+        onOpenChange={setEditing}
+        title="Quota automatica"
+        disabled={disabled}
+        error={error}
+      >
+        {editing && (
+          <form
+            className="dialog-form payment-config-form"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setError("");
+              try {
+                if (
+                  await send({
+                    type: "setFundContribution",
+                    fundId,
+                    plan: readContributionPlan(new FormData(e.currentTarget), plan),
+                  })
+                )
+                  setEditing(false);
+                else
+                  setError(
+                    "Salvataggio non riuscito. Chiudi il modulo per verificare la richiesta.",
+                  );
+              } catch (e) {
+                setError(e instanceof Error ? e.message : "Dati non validi");
+              }
+            }}
+          >
+            <FundContributionFields plan={plan} minDate={personalToday()} />
+            <div className="flex gap-2">
+              <Button disabled={disabled}>Salva quota automatica</Button>
+              <Button type="button" variant="ghost" onClick={() => setEditing(false)}>
+                Annulla
+              </Button>
+            </div>
+          </form>
+        )}
+      </PersonalFormDialog>
     </div>
   );
 }

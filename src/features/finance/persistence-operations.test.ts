@@ -336,3 +336,207 @@ describe("Operazioni finanziarie persistenti", () => {
     );
   });
 });
+
+describe("Abbonamenti annuali", () => {
+  it("mantiene mese e giorno, adattando il 29 febbraio e ripristinandolo negli anni bisestili", () => {
+    expect(recurringDates("2024-02-29", "2025-01-01", "2028-03-01", "yearly")).toEqual([
+      "2025-02-28",
+      "2026-02-28",
+      "2027-02-28",
+      "2028-02-29",
+    ]);
+    expect(recurringDates("2026-12-05", "2027-01-01", "2027-11-30", "yearly")).toEqual([]);
+    expect(recurringDates("2026-12-05", "2026-12-06", "2027-12-05", "yearly")).toEqual([
+      "2027-12-05",
+    ]);
+  });
+  it("prenota l'importo intero solo nella finestra di 30 giorni e il pagamento sostituisce la prenotazione", () => {
+    let state = run(setup(), {
+      type: "createRecurring",
+      rule: {
+        id: "annual",
+        description: "Abbonamento annuale",
+        amountCents: 5000,
+        accountId: "mps",
+        fundId: null,
+        firstDate: "2026-12-30",
+        frequency: "yearly",
+      },
+    });
+    state = run(state, { type: "completeSetup" });
+    expect(persistentAvailability(state, "2027-11-30").operatingFreeCents).toBe(20000);
+    expect(persistentAvailability(state, "2027-12-01").operatingFreeCents).toBe(15000);
+    const pay = (occurrenceDate: string, id: string) =>
+      applyFinanceCommand(
+        state,
+        {
+          id,
+          workspaceId: state.id,
+          expectedVersion: state.version,
+          operation: {
+            type: "recordMovement",
+            movement: movement({
+              id,
+              date: occurrenceDate,
+              amountCents: 5000,
+              recurringId: "annual",
+              occurrenceDate,
+            }),
+          },
+        },
+        "owner",
+        "2027-12-30",
+      );
+    expect(() => pay("2027-01-30", "wrong-month")).toThrow("non corrispondente");
+    state = pay("2027-12-30", "annual-payment");
+    expect(persistentAvailability(state, "2027-12-30").operatingFreeCents).toBe(15000);
+    expect(() => pay("2027-12-30", "duplicate")).toThrow("già pagata");
+  });
+});
+
+describe("Modifica dei finanziamenti nella configurazione", () => {
+  const loan = {
+    id: "loan",
+    provider: "Klarna",
+    description: "Acquisto",
+    installments: [
+      { id: "loan-i", dueDate: "2026-12-10", amountCents: 3000, accountId: "mps", fundId: null },
+    ],
+  };
+  it("aggiorna il piano e archivia senza modificare i saldi fisici", () => {
+    const initial = run(setup(), { type: "createLiability", liability: loan });
+    const edited = run(initial, {
+      type: "updateSetupLiability",
+      liability: {
+        ...loan,
+        description: "Acquisto corretto",
+        installments: [{ ...loan.installments[0]!, amountCents: 4000 }],
+      },
+    });
+    expect(edited.liabilities).toHaveLength(1);
+    expect(persistentAvailability(edited, today).debtCents).toBe(4000);
+    expect(accountBalanceCents(edited, "mps")).toBe(10000);
+    expect(initial.liabilities[0]?.installments[0]?.amountCents).toBe(3000);
+    const removed = run(edited, { type: "removeSetupLiability", liabilityId: loan.id });
+    expect(removed.liabilities[0]?.archived).toBe(true);
+    expect(persistentAvailability(removed, today).debtCents).toBe(0);
+    expect(persistentAvailability(removed, today).operatingFreeCents).toBe(20000);
+    expect(accountBalanceCents(removed, "mps")).toBe(10000);
+    expect(() => run(removed, { type: "updateSetupLiability", liability: loan })).toThrow(
+      "non trovato",
+    );
+    expect(() => run(removed, { type: "createLiability", liability: loan })).toThrow(
+      "già presente",
+    );
+    const completed = run(removed, { type: "completeSetup" });
+    expect(() =>
+      run(completed, { type: "recordMovement", movement: movement({ installmentId: "loan-i" }) }),
+    ).toThrow();
+  });
+  it("rifiuta modifiche non valide o successive alla conferma senza cambiare il piano", () => {
+    const initial = run(setup(), { type: "createLiability", liability: loan });
+    const before = structuredClone(initial);
+    for (const installment of [
+      { ...loan.installments[0]!, dueDate: "2026-11-30" },
+      { ...loan.installments[0]!, accountId: "missing" },
+      { ...loan.installments[0]!, amountCents: -1 },
+    ])
+      expect(() =>
+        run(initial, {
+          type: "updateSetupLiability",
+          liability: { ...loan, installments: [installment] },
+        }),
+      ).toThrow();
+    expect(() =>
+      run(initial, {
+        type: "updateSetupLiability",
+        liability: { ...loan, installments: [loan.installments[0]!, loan.installments[0]!] },
+      }),
+    ).toThrow("Rata già presente");
+    expect(initial).toEqual(before);
+    const completed = run(initial, { type: "completeSetup" });
+    expect(() => run(completed, { type: "updateSetupLiability", liability: loan })).toThrow(
+      "già completata",
+    );
+    expect(() => run(completed, { type: "removeSetupLiability", liabilityId: loan.id })).toThrow(
+      "già completata",
+    );
+    const paid = run(completed, {
+      type: "recordMovement",
+      movement: movement({ installmentId: "loan-i", amountCents: 3000 }),
+    });
+    const draftWithHistory = { ...paid, onboarding: "draft" as const };
+    expect(() =>
+      run(draftWithHistory, { type: "removeSetupLiability", liabilityId: loan.id }),
+    ).toThrow("uno storico");
+    expect(() => run(draftWithHistory, { type: "updateSetupLiability", liability: loan })).toThrow(
+      "uno storico",
+    );
+  });
+});
+
+describe("Modifica delle ricorrenze nella configurazione", () => {
+  const rule = {
+    id: "editable-recurring",
+    description: "Abbonamento",
+    amountCents: 1500,
+    accountId: "mps",
+    fundId: null,
+    firstDate: "2026-12-10",
+    frequency: "monthly" as const,
+  };
+  it("ricalcola gli impegni dopo modifica o eliminazione, senza cambiare i saldi", () => {
+    const initial = run(setup(), { type: "createRecurring", rule });
+    const annual = run(initial, {
+      type: "updateSetupRecurring",
+      rule: { ...rule, description: "Annuale", frequency: "yearly", amountCents: 6000 },
+    });
+    expect(annual.recurringRules).toHaveLength(1);
+    expect(persistentAvailability(annual, today).operatingFreeCents).toBe(14000);
+    expect(persistentAvailability(annual, "2027-01-01").operatingFreeCents).toBe(20000);
+    expect(initial.recurringRules[0]?.frequency).toBe("monthly");
+    const removed = run(annual, { type: "removeSetupRecurring", recurringId: rule.id });
+    expect(removed.recurringRules[0]?.archived).toBe(true);
+    expect(persistentAvailability(removed, today).operatingFreeCents).toBe(20000);
+    expect(accountBalanceCents(removed, "mps")).toBe(10000);
+    expect(() => run(removed, { type: "createRecurring", rule })).toThrow("già presente");
+    expect(() => run(removed, { type: "updateSetupRecurring", rule })).toThrow("non trovata");
+    const completed = run(removed, { type: "completeSetup" });
+    expect(() =>
+      run(completed, {
+        type: "recordMovement",
+        movement: movement({ recurringId: rule.id, occurrenceDate: rule.firstDate }),
+      }),
+    ).toThrow("non corrispondente");
+  });
+  it("valida riferimenti e date e protegge le ricorrenze dopo la configurazione o in presenza di storico", () => {
+    const initial = run(setup(), { type: "createRecurring", rule });
+    const before = structuredClone(initial);
+    for (const patch of [
+      { accountId: "missing" },
+      { fundId: "missing" },
+      { firstDate: "2026-11-30" },
+      { amountCents: -1 },
+    ])
+      expect(() =>
+        run(initial, { type: "updateSetupRecurring", rule: { ...rule, ...patch } }),
+      ).toThrow();
+    expect(initial).toEqual(before);
+    const completed = run(initial, { type: "completeSetup" });
+    expect(() => run(completed, { type: "updateSetupRecurring", rule })).toThrow("già completata");
+    expect(() => run(completed, { type: "removeSetupRecurring", recurringId: rule.id })).toThrow(
+      "già completata",
+    );
+    const paid = run(completed, {
+      type: "recordMovement",
+      movement: movement({ recurringId: rule.id, occurrenceDate: rule.firstDate }),
+    });
+    const draftWithHistory = { ...paid, onboarding: "draft" as const };
+    expect(() => run(draftWithHistory, { type: "updateSetupRecurring", rule })).toThrow(
+      "uno storico",
+    );
+    expect(() =>
+      run(draftWithHistory, { type: "removeSetupRecurring", recurringId: rule.id }),
+    ).toThrow("uno storico");
+  });
+});
