@@ -670,3 +670,118 @@ it("il riepilogo del finanziamento esclude i pagamenti e li riapre dopo uno stor
     persistentAvailability(s, "2027-01-20").installmentDebtCents,
   );
 });
+
+describe("Ricorrenze con metodo carta", () => {
+  const recurring = {
+    id: "card-sub",
+    description: "Abbonamento carta",
+    amountCents: 1500,
+    accountId: "bank",
+    cardId: "card",
+    fundId: null,
+    firstDate: "2027-01-20",
+    frequency: "monthly" as const,
+  };
+  it("sostituisce la prenotazione con il debito carta e non accetta un addebito bancario duplicato", () => {
+    let s = run(base(false), { type: "createRecurring", rule: recurring });
+    s = run(s, { type: "completeSetup" });
+    const before = persistentAvailability(s, "2027-01-20");
+    expect(() =>
+      run(s, {
+        type: "recordMovement",
+        movement: {
+          ...expense,
+          id: "wrong-bank",
+          accountId: "bank",
+          amountCents: 1500,
+          date: "2027-01-20",
+          recurringId: recurring.id,
+          occurrenceDate: recurring.firstDate,
+        },
+      }),
+    ).toThrow("non corrispondente");
+    s = run(s, {
+      type: "recordCardPurchase",
+      purchase: {
+        ...purchase,
+        id: "subscription-purchase",
+        date: "2027-01-20",
+        amountCents: 1500,
+        recurringId: recurring.id,
+        occurrenceDate: recurring.firstDate,
+      },
+    });
+    expect(persistentAvailability(s, "2027-01-20").operatingFreeCents).toBe(
+      before.operatingFreeCents,
+    );
+    expect(accountBalanceCents(s, "bank")).toBe(100000);
+    expect(() =>
+      run(s, {
+        type: "recordCardPurchase",
+        purchase: {
+          ...purchase,
+          id: "duplicate-card",
+          date: "2027-01-20",
+          amountCents: 1500,
+          recurringId: recurring.id,
+          occurrenceDate: recurring.firstDate,
+        },
+      }),
+    ).toThrow("già pagata");
+    const debt = creditCardStatements(s)[0]!;
+    const settled = run(
+      s,
+      {
+        type: "settleCreditCard",
+        settlementId: "sub-settlement",
+        amountCents: debt.amountCents,
+        cardId: "card",
+        dueDate: debt.dueDate,
+        date: "2027-02-15",
+      },
+      "2027-02-15",
+    );
+    expect(accountBalanceCents(settled, "bank")).toBe(98500);
+    expect(settled.movements).toHaveLength(0);
+  });
+  it("rifiuta carte errate o inattive e protegge il conto collegato", () => {
+    let s = base(false);
+    expect(() =>
+      run(s, { type: "createRecurring", rule: { ...recurring, cardId: "missing" } }),
+    ).toThrow("carta attiva");
+    expect(() =>
+      run(s, { type: "createRecurring", rule: { ...recurring, accountId: "sat" } }),
+    ).toThrow("non corrispondente");
+    s = run(s, { type: "createRecurring", rule: recurring });
+    expect(() =>
+      run(s, { type: "saveCreditCard", card: { ...card, accountId: "sat" }, openingDebt: null }),
+    ).toThrow("collegata a ricorrenze");
+    s = run(s, { type: "saveCreditCard", card: { ...card, id: "second" }, openingDebt: null });
+    s = run(s, { type: "completeSetup" });
+    expect(() =>
+      run(s, {
+        type: "recordCardPurchase",
+        purchase: {
+          ...purchase,
+          cardId: "second",
+          date: "2027-01-20",
+          recurringId: recurring.id,
+          occurrenceDate: recurring.firstDate,
+        },
+      }),
+    ).toThrow("non corrispondente");
+  });
+  it("prevede l’uscita bancaria al saldo dell’estratto, anziché alla data della ricorrenza", () => {
+    let s = run(base(false), { type: "saveTopUpRule", rule: { ...rule, active: false } });
+    s = run(s, {
+      type: "createRecurring",
+      rule: { ...recurring, firstDate: "2026-12-10", frequency: "yearly" },
+    });
+    expect(paymentAccountForecast(s, "2026-12-01")).toEqual([]);
+    s = run(s, {
+      type: "updateSetupRecurring",
+      rule: { ...recurring, firstDate: "2026-12-25", frequency: "yearly" },
+    });
+    expect(paymentAccountForecast(s, "2026-12-20")[0]?.outflowCents).toBe(1500);
+  });
+});

@@ -76,6 +76,7 @@ export function PersonalOperations({ state, send, disabled, summary, saveError }
             due: i.dueDate,
             installmentId: i.id,
             recurringId: null,
+            cardId: null as string | null | undefined,
             occurrenceDate: null,
           })),
       ),
@@ -99,6 +100,7 @@ export function PersonalOperations({ state, send, disabled, summary, saveError }
             due: d,
             installmentId: null,
             recurringId: r.id,
+            cardId: r.cardId,
             occurrenceDate: d,
           })),
       ),
@@ -286,7 +288,7 @@ export function PersonalOperations({ state, send, disabled, summary, saveError }
                           date: String(d.get("date")),
                           description: String(d.get("description")),
                           amountCents: parseEuroInput(String(d.get("amount"))),
-                          fundId: due?.fundId ?? (String(d.get("fund")) || null),
+                          fundId: due ? due.fundId : String(d.get("fund") ?? "") || null,
                           recurringId: due?.recurringId ?? null,
                           occurrenceDate: due?.occurrenceDate ?? null,
                         },
@@ -303,7 +305,9 @@ export function PersonalOperations({ state, send, disabled, summary, saveError }
                           description: String(d.get("description")),
                           fundId:
                             kind === "expense"
-                              ? (due?.fundId ?? (String(d.get("fund")) || null))
+                              ? due
+                                ? due.fundId
+                                : String(d.get("fund") ?? "") || null
                               : null,
                           installmentId: due?.installmentId ?? null,
                           recurringId: due?.recurringId ?? null,
@@ -409,7 +413,10 @@ export function PersonalOperations({ state, send, disabled, summary, saveError }
                         .filter(
                           (d) =>
                             d.accountId === selected?.id &&
-                            (kind !== "card_purchase" || Boolean(d.recurringId)),
+                            (kind === "card_purchase"
+                              ? Boolean(d.recurringId) &&
+                                (d.cardId === cardId || d.cardId === undefined)
+                              : !d.cardId),
                         )
                         .map((d) => (
                           <option key={d.key} value={d.key}>
@@ -540,7 +547,8 @@ export function PersonalOperations({ state, send, disabled, summary, saveError }
                       size="sm"
                       onClick={() => {
                         setSource(d.accountId);
-                        setKind("expense");
+                        setKind(d.cardId ? "card_purchase" : "expense");
+                        setCardId(d.cardId ?? "");
                         setPayment(d.key);
                         setEditor(true);
                       }}

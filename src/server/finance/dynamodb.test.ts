@@ -784,3 +784,41 @@ it("salva modifica ed eliminazione delle ricorrenze senza duplicare i reinvii", 
   expect(loaded.recurringRules[0]?.archived).toBe(true);
   expect(accountBalanceCents(loaded, "mps")).toBe(10000);
 });
+
+it("conserva il metodo carta della ricorrenza al ricaricamento e al reinvio", async () => {
+  const { store, s: initial } = await setup();
+  const s = await store.execute(
+    "owner",
+    command(initial, {
+      type: "saveCreditCard",
+      card: {
+        id: "visa",
+        name: "Visa",
+        accountId: "mps",
+        active: true,
+        closingDay: 31,
+        paymentDay: 15,
+      },
+      openingDebt: null,
+    }),
+    today,
+  );
+  const input = command(s, {
+    type: "createRecurring",
+    rule: {
+      id: "card-rule",
+      description: "Netflix",
+      accountId: "mps",
+      cardId: "visa",
+      fundId: null,
+      firstDate: "2026-12-10",
+      frequency: "monthly",
+      amountCents: 1500,
+    },
+  });
+  await store.execute("owner", input, today);
+  await store.execute("owner", input, today);
+  const loaded = await store.load("owner", "space");
+  expect(loaded.recurringRules).toHaveLength(1);
+  expect(loaded.recurringRules[0]?.cardId).toBe("visa");
+});

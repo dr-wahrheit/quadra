@@ -841,3 +841,72 @@ it("precompila la ricorrenza annuale, salva le modifiche e conferma l’eliminaz
   ).not.toBeInTheDocument();
   expect(workspace.accounts[0]?.openingBalanceCents).toBe(100000);
 });
+
+it("sceglie una carta attiva per la ricorrenza e la mantiene nella modifica", async () => {
+  const send = (operation: import("../finance/persistence").FinanceCommand["operation"]) => {
+    workspace = applyFinanceCommand(
+      workspace,
+      {
+        id: crypto.randomUUID(),
+        workspaceId: workspace.id,
+        expectedVersion: workspace.version,
+        operation,
+      },
+      "owner",
+      "2026-12-02",
+    );
+  };
+  send({
+    type: "createAccount",
+    account: {
+      id: "bank",
+      name: "Banca",
+      short: "B",
+      color: "mps",
+      currency: "EUR",
+      role: "operativo",
+      access: "immediata",
+      openingDate: workspace.startDate,
+      openingBalanceCents: 100000,
+    },
+  });
+  send({
+    type: "saveCreditCard",
+    card: {
+      id: "visa",
+      name: "Visa personale",
+      accountId: "bank",
+      active: true,
+      closingDay: 31,
+      paymentDay: 15,
+    },
+    openingDebt: null,
+  });
+  send({
+    type: "saveCreditCard",
+    card: {
+      id: "old",
+      name: "Carta vecchia",
+      accountId: "bank",
+      active: false,
+      closingDay: 31,
+      paymentDay: 15,
+    },
+    openingDebt: null,
+  });
+  render(<PersonalSpace />);
+  fireEvent.click(await screen.findByRole("button", { name: "4. Ricorrenze" }));
+  fireEvent.click(screen.getByRole("button", { name: "Aggiungi ricorrenza" }));
+  expect(screen.queryByRole("option", { name: "Carta vecchia" })).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Metodo di pagamento", { exact: false }), {
+    target: { value: "card:visa" },
+  });
+  fireEvent.change(screen.getByLabelText("Descrizione"), { target: { value: "Netflix carta" } });
+  fireEvent.change(screen.getByLabelText("Importo per scadenza (€)"), { target: { value: "15" } });
+  fireEvent.change(screen.getByLabelText("Prima scadenza"), { target: { value: "2026-12-10" } });
+  fireEvent.click(screen.getByRole("button", { name: "Salva ricorrenza" }));
+  await screen.findByText("Netflix carta");
+  expect(workspace.recurringRules[0]).toMatchObject({ accountId: "bank", cardId: "visa" });
+  fireEvent.click(screen.getByRole("button", { name: "Modifica ricorrenza Netflix carta" }));
+  expect(screen.getByLabelText("Metodo di pagamento", { exact: false })).toHaveValue("card:visa");
+});

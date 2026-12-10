@@ -247,3 +247,47 @@ it("mantiene visibile il fallimento del salvataggio e consente di chiudere per v
   fireEvent.click(screen.getByRole("button", { name: "Chiudi" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });
+
+it("il pagamento guidato di una ricorrenza su carta registra un acquisto, senza addebitare la banca", async () => {
+  stored = { ...stored, onboarding: "draft" };
+  run({
+    type: "saveCreditCard",
+    card: {
+      id: "visa",
+      name: "Visa",
+      accountId: "bank",
+      active: true,
+      closingDay: 31,
+      paymentDay: 15,
+    },
+    openingDebt: null,
+  });
+  run({
+    type: "createRecurring",
+    rule: {
+      id: "netflix",
+      description: "Netflix carta",
+      accountId: "bank",
+      cardId: "visa",
+      fundId: null,
+      firstDate: "2027-01-20",
+      frequency: "yearly",
+      amountCents: 1500,
+    },
+  });
+  run({ type: "completeSetup" });
+  route.pathname = "/";
+  render(<Host view="operations" />);
+  fireEvent.click(screen.getByRole("button", { name: "Registra pagamento" }));
+  expect(screen.getByLabelText("Tipo")).toHaveValue("card_purchase");
+  expect(screen.getByLabelText("Carta di credito")).toHaveValue("visa");
+  fireEvent.click(screen.getByRole("button", { name: "Salva movimento" }));
+  await waitFor(() => expect(stored.cardPurchases).toHaveLength(1));
+  expect(stored.cardPurchases[0]).toMatchObject({
+    cardId: "visa",
+    recurringId: "netflix",
+    occurrenceDate: "2027-01-20",
+  });
+  expect(stored.movements).toEqual([]);
+  expect(accountBalanceCents(stored, "bank")).toBe(100000);
+});

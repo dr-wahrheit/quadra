@@ -94,6 +94,7 @@ export const recurringSchema = z
     description: z.string().trim().min(1).max(200),
     amountCents: centsSchema.positive(),
     accountId: id,
+    cardId: id.nullable().optional(),
     fundId: id.nullable(),
     firstDate: dateSchema,
     frequency: z.enum(["monthly", "yearly"]),
@@ -914,8 +915,11 @@ export function paymentAccountForecast(state: PersistentWorkspace, today: string
         !state.cardPurchases.some(
           (p) => !p.voidedAt && p.recurringId === rule.id && p.occurrenceDate === occurrence,
         )
-      )
-        add(rule.accountId, rule.amountCents);
+      ) {
+        const card = rule.cardId ? state.creditCards.find((c) => c.id === rule.cardId) : undefined;
+        const debitDate = card ? creditCardCycle(card, occurrence).dueDate : occurrence;
+        if (debitDate <= until) add(rule.accountId, rule.amountCents);
+      }
   return [...totals]
     .filter(([, amount]) => amount > 0n)
     .map(([accountId, amount]) => {
@@ -1003,6 +1007,15 @@ export function persistentAvailability(state: PersistentWorkspace, today: string
     reservedTransferCents: safeNumber(holds),
   };
 }
+function checkRecurringPayment(state: PersistentWorkspace, rule: z.infer<typeof recurringSchema>) {
+  checkReferences(state, rule.accountId, rule.fundId);
+  if (rule.cardId) {
+    const card = state.creditCards.find((c) => c.id === rule.cardId);
+    if (!card || !card.active) throw new Error("Scegli una carta attiva per la ricorrenza");
+    if (card.accountId !== rule.accountId)
+      throw new Error("Conto di addebito della carta non corrispondente");
+  }
+}
 function checkReferences(state: PersistentWorkspace, accountId: string, fundId: string | null) {
   const account = state.accounts.find((a) => a.id === accountId && !a.archived);
   if (!account) throw new Error("Conto non trovato");
@@ -1066,6 +1079,7 @@ function recordMovement(
     const rule = state.recurringRules.find((r) => r.id === m.recurringId && !r.archived);
     if (
       !rule ||
+      Boolean(rule.cardId) ||
       rule.accountId !== m.accountId ||
       rule.fundId !== m.fundId ||
       !recurringDates(rule.firstDate, m.occurrenceDate!, m.occurrenceDate!, rule.frequency).length
@@ -1467,7 +1481,7 @@ export function applyFinanceCommand(
         state.recurringRules[index]!.archived = true;
         break;
       }
-      checkReferences(state, op.rule.accountId, op.rule.fundId);
+      checkRecurringPayment(state, op.rule);
       if (op.rule.firstDate < state.startDate)
         throw new Error("Indica la prima scadenza dalla data di partenza");
       state.recurringRules[index] = { ...op.rule, archived: false };
@@ -1476,7 +1490,7 @@ export function applyFinanceCommand(
     case "createRecurring":
       if (state.recurringRules.some((r) => r.id === op.rule.id))
         throw new Error("Ricorrenza già presente");
-      checkReferences(state, op.rule.accountId, op.rule.fundId);
+      checkRecurringPayment(state, op.rule);
       if (op.rule.firstDate < state.startDate)
         throw new Error("Indica la prima scadenza dalla data di partenza");
       state.recurringRules.push({ ...op.rule, archived: false });
@@ -1513,6 +1527,13 @@ export function applyFinanceCommand(
         throw new Error("Il periodo in corso deve essere addebitato dopo l’estratto già chiuso");
       const previous = state.creditCards.find((c) => c.id === op.card.id);
       if (previous) {
+        if (
+          previous.accountId !== op.card.accountId &&
+          state.recurringRules.some((r) => !r.archived && r.cardId === previous.id)
+        )
+          throw new Error(
+            "La carta è collegata a ricorrenze: cambia prima il loro metodo di pagamento",
+          );
         if ((op.openingDebt || op.openingDebts !== undefined) && state.onboarding !== "draft")
           throw new Error("I debiti iniziali non possono essere riscritti dopo la configurazione");
         if (
@@ -1647,6 +1668,7 @@ export function applyFinanceCommand(
         const rule = state.recurringRules.find((r) => r.id === p.recurringId && !r.archived);
         if (
           !rule ||
+          (rule.cardId !== undefined && rule.cardId !== card.id) ||
           rule.accountId !== card.accountId ||
           rule.fundId !== p.fundId ||
           !recurringDates(rule.firstDate, p.occurrenceDate!, p.occurrenceDate!, rule.frequency)

@@ -1207,6 +1207,7 @@ function CommitmentSetup({
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [recurringCard, setRecurringCard] = useState("");
   const [overridePayment, setOverridePayment] = useState(false);
   const edited =
     mode === "liability"
@@ -1278,6 +1279,8 @@ function CommitmentSetup({
                   {item.frequency === "yearly"
                     ? `Ogni anno il ${new Date(`${item.firstDate}T12:00:00Z`).toLocaleDateString("it-IT", { day: "numeric", month: "long", timeZone: "UTC" })}`
                     : `Il ${Number(item.firstDate.slice(8, 10))} di ogni mese`}
+                  {item.cardId &&
+                    ` · ${state.creditCards.find((c) => c.id === item.cardId)?.name ?? "Carta"}`}
                 </span>
               )}
             </span>
@@ -1299,6 +1302,7 @@ function CommitmentSetup({
                     setEditing(item.id);
                     setRemoving(null);
                     setAccount(item.accountId);
+                    setRecurringCard(item.cardId ?? "");
                     setError("");
                     setFailed(false);
                     setOpen(true);
@@ -1393,6 +1397,7 @@ function CommitmentSetup({
         disabled={disabled}
         onClick={() => {
           setEditing(null);
+          setRecurringCard("");
           setOverridePayment(false);
           setRows([{ id: crypto.randomUUID(), date: state.startDate, amount: "" }]);
           setEqualInstallments(false);
@@ -1482,6 +1487,7 @@ function CommitmentSetup({
                     description,
                     amountCents,
                     accountId: account,
+                    cardId: recurringCard || null,
                     fundId,
                     firstDate: date,
                     frequency: String(d.get("frequency")) as "monthly" | "yearly",
@@ -1523,25 +1529,74 @@ function CommitmentSetup({
               defaultValue={edited?.description ?? editedRecurring?.description ?? ""}
             />
           </label>
-          <label className="field">
-            Conto di pagamento
-            <select
-              className="form-select"
-              value={account}
-              onChange={(e) => {
-                setAccount(e.target.value);
-                setOverridePayment(true);
-              }}
-            >
-              {state.accounts
-                .filter((a) => !a.archived)
-                .map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-            </select>
-          </label>
+          {debt ? (
+            <label className="field">
+              Conto di pagamento
+              <select
+                className="form-select"
+                value={account}
+                onChange={(e) => {
+                  setAccount(e.target.value);
+                  setOverridePayment(true);
+                }}
+              >
+                {state.accounts
+                  .filter((a) => !a.archived)
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          ) : (
+            <label className="field">
+              Metodo di pagamento
+              <select
+                className="form-select"
+                value={recurringCard ? `card:${recurringCard}` : `account:${account}`}
+                required
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (value.startsWith("card:")) {
+                    const id = value.slice(5);
+                    const card = state.creditCards.find((c) => c.id === id);
+                    setRecurringCard(id);
+                    if (card) setAccount(card.accountId);
+                  } else {
+                    setRecurringCard("");
+                    setAccount(value.slice(8));
+                  }
+                }}
+              >
+                <optgroup label="Conti">
+                  {state.accounts
+                    .filter((a) => !a.archived)
+                    .map((a) => (
+                      <option key={a.id} value={`account:${a.id}`}>
+                        {a.name}
+                      </option>
+                    ))}
+                </optgroup>
+                <optgroup label="Carte di credito">
+                  {state.creditCards
+                    .filter((c) => c.active || c.id === recurringCard)
+                    .map((c) => (
+                      <option key={c.id} value={`card:${c.id}`} disabled={!c.active}>
+                        {c.name}
+                        {!c.active ? " · Disattivata" : ""}
+                      </option>
+                    ))}
+                </optgroup>
+              </select>
+              {recurringCard && (
+                <span className="form-help">
+                  La ricorrenza si registra come acquisto sulla carta. L’addebito sul conto seguirà
+                  il calendario dell’estratto conto, senza una seconda spesa.
+                </span>
+              )}
+            </label>
+          )}
           <label className="field">
             Salvadanaio di copertura
             <select
