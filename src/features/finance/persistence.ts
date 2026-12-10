@@ -41,7 +41,10 @@ const fundInputSchema = z
     targetDate: dateSchema.nullable(),
   })
   .strict();
-export const fundSchema = fundInputSchema.extend({ archived: z.boolean().default(false) });
+export const fundSchema = fundInputSchema.extend({
+  archived: z.boolean().default(false),
+  createdDate: dateSchema.optional(),
+});
 const contributionPlanSchema = z
   .object({
     id,
@@ -91,6 +94,8 @@ export const recurringSchema = z
   .object({
     id,
     archived: z.boolean().optional(),
+    endedOn: dateSchema.optional(),
+    replacesId: id.optional(),
     description: z.string().trim().min(1).max(200),
     amountCents: centsSchema.positive(),
     accountId: id,
@@ -315,13 +320,13 @@ export const setupCommandSchema = z
       z
         .object({
           type: z.literal("createRecurring"),
-          rule: recurringSchema.omit({ archived: true }),
+          rule: recurringSchema.omit({ archived: true, endedOn: true, replacesId: true }),
         })
         .strict(),
       z
         .object({
           type: z.literal("updateSetupRecurring"),
-          rule: recurringSchema.omit({ archived: true }),
+          rule: recurringSchema.omit({ archived: true, endedOn: true, replacesId: true }),
         })
         .strict(),
       z.object({ type: z.literal("removeSetupRecurring"), recurringId: id }).strict(),
@@ -358,6 +363,52 @@ function canonical(value: unknown): string {
 export const financeCommandSchema = setupCommandSchema.extend({
   operation: z.discriminatedUnion("type", [
     ...setupCommandSchema.shape.operation.options,
+    z.object({ type: z.literal("addAccount"), account: accountInputSchema }).strict(),
+    z.object({ type: z.literal("editAccount"), account: accountInputSchema }).strict(),
+    z.object({ type: z.literal("archiveAccount"), accountId: id }).strict(),
+    z
+      .object({
+        type: z.literal("addFund"),
+        fund: fundInputSchema,
+        initialAmountCents: centsSchema.nonnegative(),
+        contributionPlan: contributionPlanSchema.nullable().optional(),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("editFund"),
+        fund: fundInputSchema,
+        contributionPlan: contributionPlanSchema.nullable().optional(),
+      })
+      .strict(),
+    z.object({ type: z.literal("archiveFund"), fundId: id }).strict(),
+    z
+      .object({
+        type: z.literal("addLiability"),
+        liability: liabilitySchema.omit({ archived: true }),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("editLiability"),
+        liability: liabilitySchema.omit({ archived: true }),
+      })
+      .strict(),
+    z.object({ type: z.literal("archiveLiability"), liabilityId: id }).strict(),
+    z
+      .object({
+        type: z.literal("addRecurring"),
+        rule: recurringSchema.omit({ archived: true, endedOn: true, replacesId: true }),
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal("reviseRecurring"),
+        previousId: id,
+        rule: recurringSchema.omit({ archived: true, endedOn: true, replacesId: true }),
+      })
+      .strict(),
+    z.object({ type: z.literal("stopRecurring"), recurringId: id }).strict(),
     z
       .object({
         type: z.literal("setFundContribution"),
@@ -600,7 +651,12 @@ export function recurringDates(
   from: string,
   to: string,
   frequency: "monthly" | "yearly" = "monthly",
+  endedOn?: string,
 ): string[] {
+  if (endedOn) {
+    dateSchema.parse(endedOn);
+    if (to > endedOn) to = endedOn;
+  }
   dateSchema.parse(firstDate);
   dateSchema.parse(from);
   dateSchema.parse(to);
@@ -909,7 +965,13 @@ export function paymentAccountForecast(state: PersistentWorkspace, today: string
     if (installment.dueDate <= until && !movements.some((m) => m.installmentId === installment.id))
       add(installment.accountId, installment.amountCents);
   for (const rule of state.recurringRules.filter((r) => !r.archived))
-    for (const occurrence of recurringDates(rule.firstDate, today, until, rule.frequency))
+    for (const occurrence of recurringDates(
+      rule.firstDate,
+      today,
+      until,
+      rule.frequency,
+      rule.endedOn,
+    ))
       if (
         !movements.some((m) => m.recurringId === rule.id && m.occurrenceDate === occurrence) &&
         !state.cardPurchases.some(
@@ -959,7 +1021,13 @@ export function persistentAvailability(state: PersistentWorkspace, today: string
   const recurring = state.recurringRules
     .filter((r) => !r.archived)
     .flatMap((rule) =>
-      recurringDates(rule.firstDate, today, end.toISOString().slice(0, 10), rule.frequency)
+      recurringDates(
+        rule.firstDate,
+        today,
+        end.toISOString().slice(0, 10),
+        rule.frequency,
+        rule.endedOn,
+      )
         .filter(
           (date) =>
             !movements.some((m) => m.recurringId === rule.id && m.occurrenceDate === date) &&
@@ -1041,10 +1109,17 @@ function recordMovement(
   )
     throw new Error("Movimento precedente all’ultima riconciliazione");
   const account = checkReferences(state, m.accountId, m.fundId);
+  if (m.date < account.openingDate)
+    throw new Error("Movimento precedente alla creazione del conto");
+  const movementFund = state.funds.find((f) => f.id === m.fundId);
+  if (movementFund?.createdDate && m.date < movementFund.createdDate)
+    throw new Error("Movimento precedente alla creazione del salvadanaio");
   if (m.kind !== "expense" && (m.fundId || m.installmentId || m.recurringId || m.occurrenceDate))
     throw new Error("Collegamenti consentiti soltanto per le spese");
   if (m.kind === "transfer") {
     const dest = checkReferences(state, m.destinationId ?? "", null);
+    if (m.date < dest.openingDate)
+      throw new Error("Movimento precedente alla creazione del conto di destinazione");
     if (dest.id === account.id || dest.role !== account.role)
       throw new Error(
         "Trasferimento non valido: usa il percorso di prelievo per cambiare perimetro",
@@ -1082,7 +1157,13 @@ function recordMovement(
       Boolean(rule.cardId) ||
       rule.accountId !== m.accountId ||
       rule.fundId !== m.fundId ||
-      !recurringDates(rule.firstDate, m.occurrenceDate!, m.occurrenceDate!, rule.frequency).length
+      !recurringDates(
+        rule.firstDate,
+        m.occurrenceDate!,
+        m.occurrenceDate!,
+        rule.frequency,
+        rule.endedOn,
+      ).length
     )
       throw new Error("Scadenza ricorrente non corrispondente");
     if (
@@ -1135,7 +1216,7 @@ function assertSetupCoverage(
   before: ReturnType<typeof persistentAvailability>,
   after: ReturnType<typeof persistentAvailability>,
 ) {
-  // A draft may already be underfunded: permit corrections that improve it,
+  // A draft or a rolling forecast may already be underfunded: permit corrections that improve it,
   // while never consuming coverage that was already available.
   if (
     after.operatingFreeCents < Math.min(0, before.operatingFreeCents) ||
@@ -1178,6 +1259,13 @@ function assertPaymentDate(
 ) {
   if (date < state.startDate || date > today)
     throw new Error("Data della registrazione fuori periodo");
+  if (
+    accounts.some((id) => {
+      const account = state.accounts.find((a) => a.id === id);
+      return account !== undefined && account.openingDate > date;
+    })
+  )
+    throw new Error("Registrazione precedente alla creazione del conto");
   if (state.snapshots.some((s) => accounts.includes(s.accountId) && date < s.date))
     throw new Error("Registrazione precedente all’ultima riconciliazione");
 }
@@ -1265,18 +1353,35 @@ export function applyFinanceCommand(
       }
       break;
     }
+    case "addAccount":
     case "createAccount":
       if (state.accounts.some((a) => a.id === op.account.id)) throw new Error("Conto già presente");
-      if (op.account.openingDate !== state.startDate)
-        throw new Error("Il saldo iniziale deve riferirsi alla data di partenza");
+      if (op.account.openingDate !== (op.type === "addAccount" ? today : state.startDate))
+        throw new Error(
+          op.type === "addAccount"
+            ? "Il saldo deve riferirsi alla data di inserimento del conto"
+            : "Il saldo iniziale deve riferirsi alla data di partenza",
+        );
       state.accounts.push({ ...op.account, archived: false });
+      if (op.type === "addAccount") assertCoverage(state, today);
       break;
+    case "editAccount":
     case "updateSetupAccount": {
       const index = state.accounts.findIndex((a) => a.id === op.account.id && !a.archived);
       if (index < 0) throw new Error("Conto non trovato");
-      if (op.account.openingDate !== state.startDate)
-        throw new Error("Il saldo iniziale deve riferirsi alla data di partenza");
       const previous = state.accounts[index]!;
+      if (op.type === "editAccount") {
+        if (
+          op.account.openingDate !== previous.openingDate ||
+          op.account.openingBalanceCents !== previous.openingBalanceCents ||
+          op.account.role !== previous.role ||
+          op.account.currency !== previous.currency
+        )
+          throw new Error(
+            "Saldo iniziale, data e gruppo del conto non possono essere riscritti: usa una riconciliazione o un trasferimento",
+          );
+      } else if (op.account.openingDate !== state.startDate)
+        throw new Error("Il saldo iniziale deve riferirsi alla data di partenza");
       if (
         (previous.role !== op.account.role ||
           previous.openingBalanceCents !== op.account.openingBalanceCents) &&
@@ -1311,8 +1416,11 @@ export function applyFinanceCommand(
         assertSetupCoverage(before, persistentAvailability(state, today));
       break;
     }
+    case "archiveAccount":
     case "removeSetupAccount": {
       const account = checkReferences(state, op.accountId, null);
+      if (op.type === "archiveAccount" && accountBalanceCents(state, account.id) !== 0)
+        throw new Error("Svuota il conto con un trasferimento prima di rimuoverlo");
       if (hasAccountHistory(state, account.id))
         throw new Error(
           "Il conto ha movimenti, verifiche o prelievi collegati e non può essere rimosso",
@@ -1331,6 +1439,35 @@ export function applyFinanceCommand(
       const before = persistentAvailability(state, today);
       account.archived = true;
       assertSetupCoverage(before, persistentAvailability(state, today));
+      break;
+    }
+    case "addFund": {
+      if (state.funds.some((f) => f.id === op.fund.id)) throw new Error("Salvadanaio già presente");
+      state.funds.push({ ...op.fund, archived: false, createdDate: today });
+      if (op.initialAmountCents > 0)
+        state.fundEntries.push({
+          id: `${command.id}:allocation`,
+          fundId: op.fund.id,
+          movementId: null,
+          date: today,
+          amountCents: op.initialAmountCents,
+          kind: "allocation",
+        });
+      if (op.contributionPlan !== undefined)
+        configureFundContribution(state, op.fund.id, op.contributionPlan, today);
+      assertCoverage(state, today);
+      break;
+    }
+    case "editFund": {
+      const fund = state.funds.find((f) => f.id === op.fund.id && !f.archived);
+      if (!fund) throw new Error("Salvadanaio non trovato");
+      if (fund.role !== op.fund.role)
+        throw new Error(
+          "Il gruppo del salvadanaio non può essere riscritto dopo la configurazione",
+        );
+      Object.assign(fund, op.fund);
+      if (op.contributionPlan !== undefined)
+        configureFundContribution(state, fund.id, op.contributionPlan, today);
       break;
     }
     case "createFund":
@@ -1385,9 +1522,12 @@ export function applyFinanceCommand(
         configureFundContribution(state, op.fund.id, op.contributionPlan, today);
       break;
     }
+    case "archiveFund":
     case "removeSetupFund": {
       const fund = state.funds.find((f) => f.id === op.fundId && !f.archived);
       if (!fund) throw new Error("Salvadanaio non trovato");
+      if (op.type === "archiveFund" && persistentFundBalanceCents(state, fund.id) !== 0)
+        throw new Error("Libera il denaro del salvadanaio prima di rimuoverlo");
       if (
         state.cardPurchases.some((p) => p.fundId === fund.id) ||
         state.movements.some((m) => m.fundId === fund.id) ||
@@ -1407,6 +1547,46 @@ export function applyFinanceCommand(
     }
     case "allocateOpening": {
       addOpeningEntry(state, op.entry);
+      break;
+    }
+    case "editLiability": {
+      const index = state.liabilities.findIndex((l) => l.id === op.liability.id && !l.archived);
+      if (index < 0) throw new Error("Finanziamento non trovato");
+      const previous = state.liabilities[index]!;
+      const before = persistentAvailability(state, today);
+      const referenced = new Set(state.movements.map((m) => m.installmentId).filter(Boolean));
+      for (const original of previous.installments) {
+        const revised = op.liability.installments.find((i) => i.id === original.id);
+        if (referenced.has(original.id) && canonical(original) !== canonical(revised))
+          throw new Error(
+            "Le rate con pagamenti registrati non possono essere modificate o rimosse",
+          );
+      }
+      const ids = new Set(
+        state.liabilities
+          .filter((l) => l.id !== previous.id)
+          .flatMap((l) => l.installments.map((i) => i.id)),
+      );
+      for (const installment of op.liability.installments) {
+        if (ids.has(installment.id)) throw new Error("Rata già presente");
+        ids.add(installment.id);
+        const original = previous.installments.find((i) => i.id === installment.id);
+        if (canonical(original) !== canonical(installment) && installment.dueDate < today)
+          throw new Error("Le rate nuove o modificate devono scadere da oggi in avanti");
+        checkReferences(state, installment.accountId, installment.fundId);
+      }
+      state.liabilities[index] = { ...op.liability, archived: false };
+      assertSetupCoverage(before, persistentAvailability(state, today));
+      break;
+    }
+    case "archiveLiability": {
+      const loan = state.liabilities.find((l) => l.id === op.liabilityId && !l.archived);
+      if (!loan) throw new Error("Finanziamento non trovato");
+      if (state.movements.some((m) => loan.installments.some((i) => i.id === m.installmentId)))
+        throw new Error(
+          "Il finanziamento ha pagamenti nello storico e non può essere rimosso; puoi modificare solo le rate future",
+        );
+      loan.archived = true;
       break;
     }
     case "updateSetupLiability":
@@ -1446,6 +1626,7 @@ export function applyFinanceCommand(
       state.liabilities[index] = { ...op.liability, archived: false };
       break;
     }
+    case "addLiability":
     case "createLiability": {
       if (state.liabilities.some((l) => l.id === op.liability.id))
         throw new Error("Finanziamento già presente");
@@ -1453,10 +1634,38 @@ export function applyFinanceCommand(
       for (const i of op.liability.installments) {
         if (ids.has(i.id)) throw new Error("Rata già presente");
         ids.add(i.id);
-        if (i.dueDate < state.startDate) throw new Error("Indica scadenze dalla data di partenza");
+        if (i.dueDate < (op.type === "addLiability" ? today : state.startDate))
+          throw new Error("Le rate nuove devono scadere dalla data di inserimento");
         checkReferences(state, i.accountId, i.fundId);
       }
       state.liabilities.push({ ...op.liability, archived: false });
+      if (op.type === "addLiability") assertCoverage(state, today);
+      break;
+    }
+    case "reviseRecurring": {
+      const previous = state.recurringRules.find(
+        (r) => r.id === op.previousId && !r.archived && !r.endedOn,
+      );
+      if (!previous) throw new Error("Ricorrenza attiva non trovata");
+      if (state.recurringRules.some((r) => r.id === op.rule.id))
+        throw new Error("Usa un nuovo identificativo per la revisione della ricorrenza");
+      if (op.rule.firstDate <= today)
+        throw new Error(
+          "La nuova ricorrenza deve partire da domani: le scadenze di oggi restano nel piano precedente",
+        );
+      checkRecurringPayment(state, op.rule);
+      const before = persistentAvailability(state, today);
+      previous.endedOn = today;
+      state.recurringRules.push({ ...op.rule, archived: false, replacesId: previous.id });
+      assertSetupCoverage(before, persistentAvailability(state, today));
+      break;
+    }
+    case "stopRecurring": {
+      const previous = state.recurringRules.find(
+        (r) => r.id === op.recurringId && !r.archived && !r.endedOn,
+      );
+      if (!previous) throw new Error("Ricorrenza attiva non trovata");
+      previous.endedOn = today;
       break;
     }
     case "updateSetupRecurring":
@@ -1487,13 +1696,15 @@ export function applyFinanceCommand(
       state.recurringRules[index] = { ...op.rule, archived: false };
       break;
     }
+    case "addRecurring":
     case "createRecurring":
       if (state.recurringRules.some((r) => r.id === op.rule.id))
         throw new Error("Ricorrenza già presente");
       checkRecurringPayment(state, op.rule);
-      if (op.rule.firstDate < state.startDate)
-        throw new Error("Indica la prima scadenza dalla data di partenza");
+      if (op.rule.firstDate < (op.type === "addRecurring" ? today : state.startDate))
+        throw new Error("Indica una prima scadenza dalla data di inserimento");
       state.recurringRules.push({ ...op.rule, archived: false });
+      if (op.type === "addRecurring") assertCoverage(state, today);
       break;
     case "completeSetup": {
       if (!state.accounts.some((a) => !a.archived)) throw new Error("Inserisci almeno un conto");
@@ -1671,8 +1882,13 @@ export function applyFinanceCommand(
           (rule.cardId !== undefined && rule.cardId !== card.id) ||
           rule.accountId !== card.accountId ||
           rule.fundId !== p.fundId ||
-          !recurringDates(rule.firstDate, p.occurrenceDate!, p.occurrenceDate!, rule.frequency)
-            .length
+          !recurringDates(
+            rule.firstDate,
+            p.occurrenceDate!,
+            p.occurrenceDate!,
+            rule.frequency,
+            rule.endedOn,
+          ).length
         )
           throw new Error("Scadenza ricorrente non corrispondente alla carta");
         if (
@@ -1844,6 +2060,9 @@ export function applyFinanceCommand(
         throw new Error("Fondo non trovato");
       if (op.date < state.startDate || op.date > today)
         throw new Error("Data allocazione fuori periodo");
+      const allocationFund = state.funds.find((f) => f.id === op.fundId)!;
+      if (allocationFund.createdDate && op.date < allocationFund.createdDate)
+        throw new Error("Allocazione precedente alla creazione del salvadanaio");
       if (
         op.amountCents < 0 &&
         BigInt(persistentFundBalanceCents(state, op.fundId)) + BigInt(op.amountCents) < 0n

@@ -130,3 +130,14 @@ Anche le ricorrenze mensili e annuali hanno azioni Modifica ed Elimina durante l
 
 
 Le ricorrenze possono scegliere un conto o una carta attiva nel campo Metodo di pagamento. Il cardId opzionale conserva la compatibilità delle regole precedenti. Le nuove regole su carta richiedono un acquisto sulla carta scelta; quelle impostate esplicitamente su conto richiedono un movimento bancario. Il libero riserva la ricorrenza alla scadenza, poi l’acquisto sostituisce la prenotazione con il debito carta. Le previsioni bancarie usano la data di addebito dell’estratto. Una carta collegata a ricorrenze non può cambiare conto di addebito prima di aggiornare quei collegamenti. Il deploy deve aggiornare insieme backend e frontend.
+
+## Gestione successiva alla configurazione
+
+La pagina `/gestione` riusa i moduli della configurazione, con schede Conti, Salvadanai, Rate e Ricorrenze. I nuovi comandi operativi sono distinti dai comandi iniziali, che restano vietati dopo completeSetup. L’identità, la versione e la ricevuta idempotente continuano a proteggere ogni modifica.
+
+- Conti: aggiunta con saldo alla data di oggi; modifica di nome, colore e disponibilità. Saldo iniziale, data e gruppo restano immutabili; le rettifiche passano da Verifica saldi. Non si può rimuovere un conto con saldo, storico o collegamenti.
+- Salvadanai: aggiunta con eventuale accantonamento dal denaro libero di oggi, registrato nel ledger corrente. Nome, obiettivo, scadenza e quota possono cambiare; gruppo, aperture e ledger precedente restano invariati. Accantonamenti/rilasci restano nella pagina Salvadanai. La rimozione è limitata a salvadanai vuoti senza storico o collegamenti.
+- Finanziamenti: nuove rate devono scadere da oggi. Le rate che sono mai state collegate a un pagamento non possono essere cambiate o eliminate, anche dopo uno storno; le altre rate future sono modificabili. Un piano con pagamenti registrati non è eliminabile.
+- Ricorrenze: nuove regole da oggi; una modifica crea una nuova versione con prima scadenza da domani o successiva. La precedente conserva dati e identificativo, con endedOn pari a oggi; la nuova riporta replacesId. L’interruzione ferma le scadenze successive a oggi, senza disdire il servizio esterno. Pagamenti, storni e scadenze fino a oggi restano nel piano originario, consultabile nello storico.
+
+Le registrazioni non possono precedere l’apertura di un conto o la creazione di un nuovo salvadanaio. Nessuna modifica riscrive movimenti, snapshot di riconciliazione o allocazioni precedenti. Il backend deve essere aggiornato insieme al frontend prima dell’uso di questa gestione in un ambiente remoto.

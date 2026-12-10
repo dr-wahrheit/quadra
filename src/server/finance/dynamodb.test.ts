@@ -822,3 +822,40 @@ it("conserva il metodo carta della ricorrenza al ricaricamento e al reinvio", as
   expect(loaded.recurringRules).toHaveLength(1);
   expect(loaded.recurringRules[0]?.cardId).toBe("visa");
 });
+
+it("salva le versioni delle ricorrenze dopo la configurazione senza perdere lo storico", async () => {
+  const { store, io, s: initial } = await setup();
+  const rule = {
+    id: "live-rule",
+    description: "Abbonamento",
+    amountCents: 1500,
+    accountId: "mps",
+    fundId: null,
+    firstDate: "2026-12-10",
+    frequency: "monthly" as const,
+  };
+  let s = await store.execute("owner", command(initial, { type: "createRecurring", rule }), today);
+  s = await store.execute("owner", command(s, { type: "completeSetup" }), today);
+  const input = command(s, {
+    type: "reviseRecurring",
+    previousId: rule.id,
+    rule: { ...rule, id: "revised-rule", amountCents: 2000, firstDate: "2026-12-15" },
+  });
+  io.failNext = true;
+  await expect(store.execute("owner", input, today)).rejects.toThrow();
+  let loaded = await store.load("owner", "space");
+  expect(loaded.recurringRules).toHaveLength(1);
+  expect(loaded.recurringRules[0]?.endedOn).toBeUndefined();
+  await store.execute("owner", input, today);
+  const writes = io.writes.length;
+  await store.execute("owner", input, today);
+  expect(io.writes.length).toBe(writes);
+  loaded = await store.load("owner", "space");
+  expect(loaded.recurringRules[0]).toMatchObject({ id: "live-rule", endedOn: today });
+  expect(loaded.recurringRules[1]).toMatchObject({
+    id: "revised-rule",
+    replacesId: "live-rule",
+    amountCents: 2000,
+  });
+  expect(accountBalanceCents(loaded, "mps")).toBe(10000);
+});

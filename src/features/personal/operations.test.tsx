@@ -166,3 +166,112 @@ describe("Schermate operative personali", () => {
     expect(screen.queryByText("MPS")).not.toBeInTheDocument();
   });
 });
+
+it("gestisce i conti dopo la configurazione senza permettere la riscrittura del saldo iniziale", async () => {
+  run({
+    type: "setFundContribution",
+    fundId: "f",
+    plan: { id: "keep-plan", amountCents: 1000, frequency: "monthly", firstDate: "2026-12-03" },
+  });
+  route.pathname = "/gestione";
+  render(<Host />);
+  fireEvent.click(screen.getByRole("button", { name: "Modifica conto Conto reale" }));
+  expect(screen.getByLabelText("Saldo iniziale (€)")).toHaveAttribute("readonly");
+  expect(screen.getByLabelText("Ruolo")).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Nome del conto"), {
+    target: { value: "Conto aggiornato" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Salva modifiche" }));
+  await screen.findByText("Conto aggiornato");
+  expect(stored.accounts[0]?.openingBalanceCents).toBe(100000);
+  fireEvent.click(screen.getByRole("button", { name: "Salvadanai" }));
+  fireEvent.click(screen.getByRole("button", { name: "Modifica salvadanaio Bici" }));
+  expect(screen.getByLabelText(/Importo già accantonato/)).toHaveAttribute("readonly");
+  fireEvent.change(screen.getByLabelText("Nome del salvadanaio"), {
+    target: { value: "Bici futura" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Salva modifiche" }));
+  await screen.findByText("Bici futura");
+  expect(stored.fundContributionRules.find((r) => r.id === "keep-plan")?.active).toBe(true);
+  expect(persistentFundBalanceCents(stored, "f")).toBe(10000);
+});
+
+it("nella gestione delle ricorrenze crea una versione futura e conserva il piano precedente", async () => {
+  run({
+    type: "addRecurring",
+    rule: {
+      id: "old-plan",
+      description: "Abbonamento",
+      accountId: "a",
+      fundId: null,
+      firstDate: "2026-12-02",
+      frequency: "monthly",
+      amountCents: 1500,
+    },
+  });
+  route.pathname = "/gestione";
+  render(<Host />);
+  fireEvent.click(screen.getByRole("button", { name: "Ricorrenze" }));
+  fireEvent.click(screen.getByRole("button", { name: "Modifica ricorrenza Abbonamento" }));
+  expect(screen.getByLabelText("Prima scadenza")).toHaveAttribute("min", "2026-12-03");
+  fireEvent.change(screen.getByLabelText("Prima scadenza"), { target: { value: "2027-01-02" } });
+  fireEvent.change(screen.getByLabelText("Importo per scadenza (€)"), { target: { value: "20" } });
+  fireEvent.click(screen.getByRole("button", { name: "Salva modifiche" }));
+  await waitFor(() => expect(stored.recurringRules).toHaveLength(2));
+  expect(stored.recurringRules[0]).toMatchObject({ amountCents: 1500, endedOn: "2026-12-02" });
+  expect(stored.recurringRules[1]).toMatchObject({ amountCents: 2000, replacesId: "old-plan" });
+  expect(screen.getByText("Storico dei piani precedenti")).toBeInTheDocument();
+});
+
+it("modifica in blocco le rate future lasciando intatta la rata già pagata", async () => {
+  run({
+    type: "addLiability",
+    liability: {
+      id: "bulk",
+      description: "Piano futuro",
+      provider: "Klarna",
+      installments: [
+        { id: "bulk-paid", dueDate: "2026-12-02", amountCents: 2000, accountId: "a", fundId: null },
+        {
+          id: "bulk-future",
+          dueDate: "2027-01-02",
+          amountCents: 2000,
+          accountId: "a",
+          fundId: null,
+        },
+      ],
+    },
+  });
+  run({
+    type: "recordMovement",
+    movement: {
+      id: "bulk-payment",
+      kind: "expense",
+      accountId: "a",
+      destinationId: null,
+      amountCents: 2000,
+      date: "2026-12-02",
+      description: "Rata pagata",
+      installmentId: "bulk-paid",
+      recurringId: null,
+      occurrenceDate: null,
+      fundId: null,
+    },
+  });
+  const payments = structuredClone(stored.movements);
+  route.pathname = "/gestione";
+  render(<Host />);
+  fireEvent.click(screen.getByRole("button", { name: "Rate" }));
+  fireEvent.click(screen.getByRole("button", { name: "Modifica finanziamento Piano futuro" }));
+  expect(screen.getByLabelText("Numero di rate residue")).toHaveValue(1);
+  expect(screen.getByText("Rate con pagamenti registrati")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Importo di ogni rata (€)"), { target: { value: "25" } });
+  fireEvent.click(screen.getByRole("button", { name: "Salva modifiche" }));
+  await waitFor(() =>
+    expect(stored.liabilities.find((l) => l.id === "bulk")?.installments[1]?.amountCents).toBe(
+      2500,
+    ),
+  );
+  expect(stored.liabilities.find((l) => l.id === "bulk")?.installments[0]?.amountCents).toBe(2000);
+  expect(stored.movements).toEqual(payments);
+});

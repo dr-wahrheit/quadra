@@ -1,3 +1,4 @@
+import { ManagementPanel } from "./space-editors";
 import { PersonalFormDialog } from "./form-dialog";
 import { FundContributionsSummary, FundContributionSettings } from "./fund-contributions";
 import { PaymentSettings, PaymentActivity, PaymentHistory } from "./payment-tools";
@@ -5,7 +6,7 @@ import { AccountIcon } from "./account-icon";
 import { accountColorStyle } from "./account-color-style";
 import { useState, type ReactNode } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Wallet, Shapes, LayoutDashboard, List, CheckCheck, Plus } from "lucide-react";
+import { Wallet, Shapes, LayoutDashboard, List, CheckCheck, Plus, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   accountBalanceCents,
@@ -36,7 +37,9 @@ export function PersonalOperations({ state, send, disabled, summary, saveError }
         ? "movements"
         : pathname === "/verifica"
           ? "reconcile"
-          : "overview";
+          : pathname === "/gestione"
+            ? "manage"
+            : "overview";
   const accounts = state.accounts.filter((a) => !a.archived),
     funds = state.funds.filter((f) => !f.archived);
   const detail = pathname.startsWith("/conti/") ? decodeURIComponent(pathname.slice(7)) : null;
@@ -83,7 +86,13 @@ export function PersonalOperations({ state, send, disabled, summary, saveError }
     ...state.recurringRules
       .filter((r) => !r.archived)
       .flatMap((r) =>
-        recurringDates(r.firstDate, personalToday(), end.toISOString().slice(0, 10), r.frequency)
+        recurringDates(
+          r.firstDate,
+          personalToday(),
+          end.toISOString().slice(0, 10),
+          r.frequency,
+          r.endedOn,
+        )
           .filter(
             (d) =>
               !active.some((m) => m.recurringId === r.id && m.occurrenceDate === d) &&
@@ -228,6 +237,7 @@ export function PersonalOperations({ state, send, disabled, summary, saveError }
           { to: "/fondi" as const, name: "Salvadanai", Icon: Shapes },
           { to: "/movimenti" as const, name: "Movimenti", Icon: List },
           { to: "/verifica" as const, name: "Verifica saldi", Icon: CheckCheck },
+          { to: "/gestione" as const, name: "Gestione", Icon: Settings },
         ].map(({ to, name, Icon }) => (
           <Button asChild key={to} variant="outline">
             <Link to={to} activeProps={{ "aria-current": "page" }}>
@@ -241,6 +251,7 @@ export function PersonalOperations({ state, send, disabled, summary, saveError }
         <h1>
           {
             {
+              manage: "Gestisci il tuo spazio",
               overview: "Il tuo denaro, oggi",
               accounts: detail ? name(detail) : "I tuoi conti",
               funds: "I tuoi salvadanai",
@@ -525,6 +536,9 @@ export function PersonalOperations({ state, send, disabled, summary, saveError }
               </Button>
             </form>
           </PersonalFormDialog>
+        )}
+        {page === "manage" && (
+          <ManagementPanel state={state} send={send} disabled={disabled} saveError={saveError} />
         )}
         {page === "overview" && (
           <>

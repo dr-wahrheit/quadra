@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ContiRouteImport } from './routes/conti'
 import { Route as FondiRouteImport } from './routes/fondi'
+import { Route as GestioneRouteImport } from './routes/gestione'
 import { Route as MovimentiRouteImport } from './routes/movimenti'
 import { Route as SpazioRouteImport } from './routes/spazio'
 import { Route as VerificaRouteImport } from './routes/verifica'
@@ -30,6 +31,11 @@ const ContiRoute = ContiRouteImport.update({
 const FondiRoute = FondiRouteImport.update({
   id: '/fondi',
   path: '/fondi',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GestioneRoute = GestioneRouteImport.update({
+  id: '/gestione',
+  path: '/gestione',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MovimentiRoute = MovimentiRouteImport.update({
@@ -57,6 +63,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/conti': typeof ContiRoute
   '/fondi': typeof FondiRoute
+  '/gestione': typeof GestioneRoute
   '/movimenti': typeof MovimentiRoute
   '/spazio': typeof SpazioRoute
   '/verifica': typeof VerificaRoute
@@ -66,6 +73,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/conti': typeof ContiRoute
   '/fondi': typeof FondiRoute
+  '/gestione': typeof GestioneRoute
   '/movimenti': typeof MovimentiRoute
   '/spazio': typeof SpazioRoute
   '/verifica': typeof VerificaRoute
@@ -76,6 +84,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/conti': typeof ContiRoute
   '/fondi': typeof FondiRoute
+  '/gestione': typeof GestioneRoute
   '/movimenti': typeof MovimentiRoute
   '/spazio': typeof SpazioRoute
   '/verifica': typeof VerificaRoute
@@ -87,6 +96,7 @@ export interface FileRouteTypes {
     | '/'
     | '/conti'
     | '/fondi'
+    | '/gestione'
     | '/movimenti'
     | '/spazio'
     | '/verifica'
@@ -96,6 +106,7 @@ export interface FileRouteTypes {
     | '/'
     | '/conti'
     | '/fondi'
+    | '/gestione'
     | '/movimenti'
     | '/spazio'
     | '/verifica'
@@ -105,6 +116,7 @@ export interface FileRouteTypes {
     | '/'
     | '/conti'
     | '/fondi'
+    | '/gestione'
     | '/movimenti'
     | '/spazio'
     | '/verifica'
@@ -115,6 +127,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ContiRoute: typeof ContiRoute
   FondiRoute: typeof FondiRoute
+  GestioneRoute: typeof GestioneRoute
   MovimentiRoute: typeof MovimentiRoute
   SpazioRoute: typeof SpazioRoute
   VerificaRoute: typeof VerificaRoute
@@ -142,6 +155,13 @@ declare module '@tanstack/react-router' {
       path: '/fondi'
       fullPath: '/fondi'
       preLoaderRoute: typeof FondiRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/gestione': {
+      id: '/gestione'
+      path: '/gestione'
+      fullPath: '/gestione'
+      preLoaderRoute: typeof GestioneRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/movimenti': {
@@ -179,6 +199,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ContiRoute: ContiRoute,
   FondiRoute: FondiRoute,
+  GestioneRoute: GestioneRoute,
   MovimentiRoute: MovimentiRoute,
   SpazioRoute: SpazioRoute,
   VerificaRoute: VerificaRoute,
