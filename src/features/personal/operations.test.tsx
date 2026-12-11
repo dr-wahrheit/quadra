@@ -275,3 +275,41 @@ it("modifica in blocco le rate future lasciando intatta la rata già pagata", as
   expect(stored.liabilities.find((l) => l.id === "bulk")?.installments[0]?.amountCents).toBe(2000);
   expect(stored.movements).toEqual(payments);
 });
+
+it("trasferisce alla riserva una quota già accantonata dal modulo del salvadanaio", async () => {
+  run({
+    type: "addAccount",
+    account: {
+      id: "reserve",
+      name: "Satispay riserva",
+      short: "SR",
+      color: "remunerato",
+      currency: "EUR",
+      role: "riserva",
+      access: "vincolata",
+      openingDate: stored.startDate,
+      openingBalanceCents: 0,
+    },
+  });
+  route.pathname = "/fondi";
+  render(<Host />);
+  fireEvent.click(screen.getByRole("button", { name: "Trasferisci e accantona" }));
+  fireEvent.change(screen.getByLabelText("A quale conto"), { target: { value: "reserve" } });
+  fireEvent.change(screen.getByLabelText("Importo trasferito (€)"), { target: { value: "50" } });
+  fireEvent.change(screen.getByLabelText("Di cui già nel salvadanaio (€)"), {
+    target: { value: "50" },
+  });
+  expect(
+    screen.getByRole("button", { name: "Conferma trasferimento e accantonamento" }),
+  ).toBeDisabled();
+  fireEvent.click(
+    screen.getByLabelText("Il denaro è già uscito dall’origine e arrivato a destinazione"),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Conferma trasferimento e accantonamento" }));
+  await waitFor(() => expect(stored.movements).toHaveLength(1));
+  expect(persistentFundBalanceCents(stored, "f")).toBe(10000);
+  expect(persistentFundBalanceCents(stored, "f", "riserva")).toBe(5000);
+  expect(accountBalanceCents(stored, "a")).toBe(95000);
+  expect(accountBalanceCents(stored, "reserve")).toBe(5000);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});

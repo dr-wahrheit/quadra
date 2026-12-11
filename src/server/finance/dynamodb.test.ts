@@ -859,3 +859,78 @@ it("salva le versioni delle ricorrenze dopo la configurazione senza perdere lo s
   });
   expect(accountBalanceCents(loaded, "mps")).toBe(10000);
 });
+
+it("salva trasferimento e copertura insieme, proietta entrambi i conti e non duplica un reinvio", async () => {
+  const { io, store, s: initial } = await setup();
+  let s = await store.execute(
+    "owner",
+    command(initial, {
+      type: "createAccount",
+      account: {
+        ...account,
+        id: "reserve",
+        name: "Riserva",
+        role: "riserva",
+        openingBalanceCents: 0,
+      },
+    }),
+    today,
+  );
+  s = await store.execute(
+    "owner",
+    command(s, {
+      type: "createFund",
+      fund: {
+        id: "transfer-fund",
+        name: "Bici",
+        role: "operativo",
+        targetCents: 10000,
+        targetDate: null,
+      },
+      openingEntry: {
+        id: "transfer-opening",
+        fundId: "transfer-fund",
+        amountCents: 6000,
+        date: today,
+        kind: "opening",
+      },
+    }),
+    today,
+  );
+  s = await store.execute("owner", command(s, { type: "completeSetup" }), today);
+  const transfer = command(
+    s,
+    {
+      type: "transferAndAllocateFund",
+      movementId: "fund-transfer",
+      accountId: "mps",
+      destinationId: "reserve",
+      fundId: "transfer-fund",
+      amountCents: 5000,
+      alreadyAllocatedCents: 4000,
+    },
+    "move-and-allocate",
+  );
+  io.failNext = true;
+  await expect(store.execute("owner", transfer, today)).rejects.toThrow();
+  expect((await store.load("owner", "space")).movements).toEqual([]);
+  expect((await store.load("owner", "space")).fundEntries).toEqual([]);
+  io.loseReply = true;
+  await expect(store.execute("owner", transfer, today)).rejects.toThrow("reply lost");
+  const count = io.writes.length;
+  const loaded = await store.execute("owner", transfer, today);
+  expect(io.writes).toHaveLength(count);
+  expect(loaded.movements).toHaveLength(1);
+  expect(loaded.movements[0]?.fundTransfer).toEqual({
+    fundId: "transfer-fund",
+    alreadyAllocatedCents: 4000,
+  });
+  expect(persistentFundBalanceCents(loaded, "transfer-fund", "operativo")).toBe(2000);
+  expect(persistentFundBalanceCents(loaded, "transfer-fund", "riserva")).toBe(5000);
+  expect(accountBalanceCents(loaded, "mps")).toBe(5000);
+  expect(accountBalanceCents(loaded, "reserve")).toBe(5000);
+  const feed = [...io.rows.values()].filter(
+    (r) => String(r["sk"]).startsWith("F#") && String(r["payload"]).includes("fund-transfer"),
+  );
+  expect(feed).toHaveLength(2);
+});

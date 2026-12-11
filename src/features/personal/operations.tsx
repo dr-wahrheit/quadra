@@ -1,3 +1,4 @@
+import { FundTransfer } from "./fund-transfer";
 import { ManagementPanel } from "./space-editors";
 import { PersonalFormDialog } from "./form-dialog";
 import { FundContributionsSummary, FundContributionSettings } from "./fund-contributions";
@@ -11,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import {
   accountBalanceCents,
   persistentFundBalanceCents,
+  fundSupportsGroup,
   recurringDates,
   type FinanceCommand,
   type PersistentWorkspace,
@@ -197,8 +199,8 @@ export function PersonalOperations({ state, send, disabled, summary, saveError }
               <p className="form-help">
                 {date(m.date)} · {name(m.accountId)}
                 {m.destinationId ? ` → ${name(m.destinationId)}` : ""}
-                {m.fundId
-                  ? ` · ${funds.find((f) => f.id === m.fundId)?.name ?? "Salvadanaio"}`
+                {m.fundId || m.fundTransfer
+                  ? ` · ${funds.find((f) => f.id === (m.fundId ?? m.fundTransfer?.fundId))?.name ?? "Salvadanaio"}`
                   : ""}{" "}
                 ·{" "}
                 {corrected.has(m.id)
@@ -209,7 +211,11 @@ export function PersonalOperations({ state, send, disabled, summary, saveError }
               </p>
             </div>
             <strong>
-              {m.kind === "income" ? "+" : "−"}
+              {m.kind === "income" || m.destinationId === (detail || filter)
+                ? "+"
+                : m.kind === "transfer" && !(detail || filter)
+                  ? "↔ "
+                  : "−"}
               {money(m.amountCents)}
             </strong>
             {!corrected.has(m.id) && !state.snapshots.some((s) => s.movementIds.includes(m.id)) && (
@@ -446,7 +452,7 @@ export function PersonalOperations({ state, send, disabled, summary, saveError }
                       >
                         <option value="">Senza salvadanaio</option>
                         {funds
-                          .filter((f) => f.role === selected?.role)
+                          .filter((f) => selected && fundSupportsGroup(state, f.id, selected.role))
                           .map((f) => (
                             <option key={f.id} value={f.id}>
                               {f.name}
@@ -797,10 +803,23 @@ export function PersonalOperations({ state, send, disabled, summary, saveError }
               <h2>{f.name}</h2>
               <strong className="amount">{money(persistentFundBalanceCents(state, f.id))}</strong>
               <p>
-                {f.role === "operativo" ? "Dai conti per le spese" : "Dalla riserva"}
+                Gruppo predefinito:{" "}
+                {f.role === "operativo" ? "Conti per le spese" : "Risparmi in riserva"}
                 {f.targetCents ? ` · Obiettivo ${money(f.targetCents)}` : ""}
                 {f.targetDate ? ` entro il ${date(f.targetDate)}` : ""}
               </p>
+              <p className="form-help">
+                Nei conti per le spese:{" "}
+                {money(persistentFundBalanceCents(state, f.id, "operativo"))} · In riserva:{" "}
+                {money(persistentFundBalanceCents(state, f.id, "riserva"))}
+              </p>
+              <FundTransfer
+                state={state}
+                fundId={f.id}
+                send={send}
+                disabled={disabled}
+                saveError={saveError}
+              />
               <FundContributionSettings
                 state={state}
                 fundId={f.id}
@@ -832,11 +851,19 @@ export function PersonalOperations({ state, send, disabled, summary, saveError }
                     submit(e, (d) => ({
                       type: "allocateFund",
                       fundId: f.id,
+                      role: String(d.get("role")) as "operativo" | "riserva",
                       amountCents: parseEuroInput(String(d.get("amount"))),
                       date: personalToday(),
                     }))
                   }
                 >
+                  <label className="field">
+                    Gruppo di conti
+                    <select className="form-select" name="role" defaultValue={f.role}>
+                      <option value="operativo">Conti per le spese</option>
+                      <option value="riserva">Risparmi in riserva</option>
+                    </select>
+                  </label>
                   <label className="field">
                     Importo da accantonare o liberare (€)
                     <input name="amount" className="form-input" inputMode="decimal" required />
@@ -862,11 +889,17 @@ export function PersonalOperations({ state, send, disabled, summary, saveError }
                       "scheduledDate" in e &&
                       e.scheduledDate
                         ? `Accantonamento automatico · quota del ${date(e.scheduledDate)}`
-                        : e.kind === "opening"
-                          ? "Iniziale"
-                          : e.amountCents > 0
-                            ? "Accantonamento"
-                            : "Utilizzo / rilascio"}
+                        : "movementId" in e &&
+                            e.movementId &&
+                            state.movements.some((m) => m.id === e.movementId && m.fundTransfer)
+                          ? e.kind === "reversal"
+                            ? "Storno trasferimento e accantonamento"
+                            : `Trasferimento e accantonamento · ${"role" in e && e.role === "riserva" ? "Riserva" : "Conti per le spese"}`
+                          : e.kind === "opening"
+                            ? "Iniziale"
+                            : e.amountCents > 0
+                              ? "Accantonamento"
+                              : "Utilizzo / rilascio"}
                       <strong>{money(e.amountCents)}</strong>
                     </li>
                   ))}

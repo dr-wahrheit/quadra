@@ -141,3 +141,13 @@ La pagina `/gestione` riusa i moduli della configurazione, con schede Conti, Sal
 - Ricorrenze: nuove regole da oggi; una modifica crea una nuova versione con prima scadenza da domani o successiva. La precedente conserva dati e identificativo, con endedOn pari a oggi; la nuova riporta replacesId. L’interruzione ferma le scadenze successive a oggi, senza disdire il servizio esterno. Pagamenti, storni e scadenze fino a oggi restano nel piano originario, consultabile nello storico.
 
 Le registrazioni non possono precedere l’apertura di un conto o la creazione di un nuovo salvadanaio. Nessuna modifica riscrive movimenti, snapshot di riconciliazione o allocazioni precedenti. Il backend deve essere aggiornato insieme al frontend prima dell’uso di questa gestione in un ambiente remoto.
+
+## Trasferisci e accantona
+
+Dalla pagina Salvadanai, «Trasferisci e accantona» registra con data di oggi un trasferimento già uscito dal conto di origine e arrivato a destinazione, insieme al relativo accantonamento. Non invia ordini bancari e non va registrato una seconda volta nei Movimenti. Un trasferimento ancora in viaggio non va confermato con questa azione.
+
+Il modulo distingue importo trasferito e quota già nel salvadanaio. La quota già accantonata viene spostata tra i due gruppi senza aumentare il totale del salvadanaio; soltanto la differenza è un nuovo accantonamento. Il conto non è dedicato al salvadanaio: la quota esistente è verificata sull'intero gruppo del conto di origine. Il saldo fisico del conto scelto e le altre coperture devono comunque bastare.
+
+Un salvadanaio può ora avere copertura sia nei conti per le spese sia in riserva; la pagina mostra entrambe le quote. Il gruppo originario resta il gruppo delle quote automatiche e delle voci storiche prive di gruppo esplicito, non un vincolo a tenere tutto il denaro in quel gruppo. Le quote automatiche restano virtuali e non generano trasferimenti. Il modulo di accantonamento/rilascio permette di scegliere il gruppo; spese e impegni consumano la sola copertura del gruppo del conto di pagamento.
+
+Trasferimento reale e voci di rilascio/accantonamento sono salvati atomicamente con versione e ricevuta idempotente. Il trasferimento appare nello storico di entrambi i conti e nel salvadanaio. Lo storno da Movimenti annulla insieme i due effetti ed è bloccato se già riconciliato o se le somme non sono più disponibili. Per correggere i dettagli occorre stornare e registrare nuovamente dall'azione dedicata. Nessuna voce precedente viene riscritta; nessuna nuova risorsa AWS o migrazione dei saldi è necessaria. Backend e frontend devono essere aggiornati insieme prima dell'uso remoto.

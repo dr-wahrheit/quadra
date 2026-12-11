@@ -17,6 +17,7 @@ import { readContributionPlan } from "./contribution-plan";
 import {
   monthlyInstallmentDates,
   persistentFundBalanceCents,
+  fundSupportsGroup,
   type FinanceCommand,
   type PersistentWorkspace,
 } from "../finance/persistence";
@@ -1071,7 +1072,7 @@ export function CommitmentSetup({
               <option value="">Senza salvadanaio</option>
               {state.funds
                 .filter((f) => !f.archived)
-                .filter((f) => f.role === selected?.role)
+                .filter((f) => selected && fundSupportsGroup(state, f.id, selected.role))
                 .map((f) => (
                   <option key={f.id} value={f.id}>
                     {f.name}

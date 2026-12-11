@@ -201,7 +201,18 @@ export const workspaceSchema = z
     openingEntries: z.array(openingEntrySchema.extend({ amountCents: centsSchema.nonnegative() })),
     liabilities: z.array(liabilitySchema).default([]),
     recurringRules: z.array(recurringSchema).default([]),
-    movements: z.array(movementSchema).default([]),
+    movements: z
+      .array(
+        movementSchema
+          .extend({
+            fundTransfer: z
+              .object({ fundId: id, alreadyAllocatedCents: centsSchema.nonnegative() })
+              .strict()
+              .optional(),
+          })
+          .strict(),
+      )
+      .default([]),
     creditCards: z.array(creditCardSchema).default([]),
     cardPurchases: z.array(cardPurchaseSchema).default([]),
     cardSettlements: z.array(cardSettlementSchema).default([]),
@@ -220,6 +231,7 @@ export const workspaceSchema = z
             kind: z.enum(["use", "allocation", "release", "reversal"]),
             contributionRuleId: id.optional(),
             scheduledDate: dateSchema.optional(),
+            role: role.optional(),
           })
           .strict(),
       )
@@ -504,8 +516,20 @@ export const financeCommandSchema = setupCommandSchema.extend({
     z.object({ type: z.literal("recordMovement"), movement: movementSchema }).strict(),
     z
       .object({
+        type: z.literal("transferAndAllocateFund"),
+        movementId: id,
+        accountId: id,
+        destinationId: id,
+        fundId: id,
+        amountCents: centsSchema.positive(),
+        alreadyAllocatedCents: centsSchema.nonnegative(),
+      })
+      .strict(),
+    z
+      .object({
         type: z.literal("allocateFund"),
         fundId: id,
+        role: role.optional(),
         amountCents: centsSchema.refine((n) => n !== 0),
         date: dateSchema,
       })
@@ -605,16 +629,33 @@ export function accountBalanceCents(state: PersistentWorkspace, accountId: strin
     ),
   );
 }
-export function persistentFundBalanceCents(state: PersistentWorkspace, fundId: string): number {
-  if (!state.funds.some((f) => f.id === fundId && !f.archived))
-    throw new Error("Fondo non trovato");
+// Legacy entries belong to the fund's original group. Explicit roles preserve
+// partial coverage transfers without changing metadata or historical entries.
+export function persistentFundBalanceCents(
+  state: PersistentWorkspace,
+  fundId: string,
+  group?: "operativo" | "riserva",
+): number {
+  const fund = state.funds.find((f) => f.id === fundId && !f.archived);
+  if (!fund) throw new Error("Fondo non trovato");
   return safeNumber(
     state.openingEntries
-      .filter((e) => e.fundId === fundId)
+      .filter((e) => e.fundId === fundId && (!group || fund.role === group))
       .reduce((s, e) => s + BigInt(e.amountCents), 0n) +
       state.fundEntries
-        .filter((e) => e.fundId === fundId)
+        .filter((e) => e.fundId === fundId && (!group || (e.role ?? fund.role) === group))
         .reduce((s, e) => s + BigInt(e.amountCents), 0n),
+  );
+}
+export function fundSupportsGroup(
+  state: PersistentWorkspace,
+  fundId: string,
+  group: "operativo" | "riserva",
+) {
+  const fund = state.funds.find((f) => f.id === fundId && !f.archived);
+  return Boolean(
+    fund &&
+    (fund.role === group || state.fundEntries.some((e) => e.fundId === fundId && e.role === group)),
   );
 }
 export function persistentLiquidityCents(state: PersistentWorkspace) {
@@ -1002,10 +1043,14 @@ export function persistentAvailability(state: PersistentWorkspace, today: string
   const end = new Date(`${today}T12:00:00Z`);
   end.setUTCDate(end.getUTCDate() + 29);
   const movements = activeMovements(state);
-  const cover = new Map(
+  const cover = new Map<string, number>(
     state.funds
       .filter((f) => !f.archived)
-      .map((f) => [f.id, persistentFundBalanceCents(state, f.id)]),
+      .flatMap((f) =>
+        (["operativo", "riserva"] as const).map(
+          (group) => [`${f.id}:${group}`, persistentFundBalanceCents(state, f.id, group)] as const,
+        ),
+      ),
   );
   const assets = { operativo: 0n, riserva: 0n };
   const funds = { operativo: 0n, riserva: 0n };
@@ -1013,7 +1058,8 @@ export function persistentAvailability(state: PersistentWorkspace, today: string
   for (const a of state.accounts.filter((a) => !a.archived))
     assets[a.role] += BigInt(accountBalanceCents(state, a.id));
   for (const f of state.funds.filter((f) => !f.archived))
-    funds[f.role] += BigInt(cover.get(f.id) ?? 0);
+    for (const group of ["operativo", "riserva"] as const)
+      funds[group] += BigInt(cover.get(`${f.id}:${group}`) ?? 0);
   const installments = state.liabilities
     .filter((l) => !l.archived)
     .flatMap((l) => l.installments)
@@ -1043,9 +1089,10 @@ export function persistentAvailability(state: PersistentWorkspace, today: string
   ]) {
     const account = state.accounts.find((a) => a.id === item.accountId && !a.archived);
     if (!account) throw new Error("Conto dell’impegno non trovato");
-    const available = item.fundId ? (cover.get(item.fundId) ?? 0) : 0;
+    const key = `${item.fundId}:${account.role}`;
+    const available = item.fundId ? (cover.get(key) ?? 0) : 0;
     const covered = Math.min(item.amountCents, available);
-    if (item.fundId) cover.set(item.fundId, available - covered);
+    if (item.fundId) cover.set(key, available - covered);
     uncovered[account.role] += BigInt(item.amountCents - covered);
   }
   const inTransit = state.reserveTransfers
@@ -1089,7 +1136,7 @@ function checkReferences(state: PersistentWorkspace, accountId: string, fundId: 
   if (!account) throw new Error("Conto non trovato");
   if (fundId) {
     const fund = state.funds.find((f) => f.id === fundId && !f.archived);
-    if (!fund || fund.role !== account.role)
+    if (!fund || !fundSupportsGroup(state, fund.id, account.role))
       throw new Error("Fondo e conto devono appartenere allo stesso perimetro");
   }
   return account;
@@ -1131,7 +1178,7 @@ function recordMovement(
       BigInt(m.amountCents)
   )
     throw new Error("Saldo conto insufficiente");
-  if (m.fundId && persistentFundBalanceCents(state, m.fundId) < m.amountCents)
+  if (m.fundId && persistentFundBalanceCents(state, m.fundId, account.role) < m.amountCents)
     throw new Error("Saldo fondo insufficiente");
   if (m.installmentId) {
     const installment = state.liabilities
@@ -1186,6 +1233,7 @@ function recordMovement(
       date: m.date,
       amountCents: -m.amountCents,
       kind: "use",
+      ...(account.role !== movementFund?.role ? { role: account.role } : {}),
     });
   const t = persistentAvailability(state, today);
   if (t.operatingFreeCents < 0 || t.reserveFreeCents < 0)
@@ -1196,7 +1244,9 @@ function assertCoverage(state: PersistentWorkspace, today: string) {
     if (BigInt(accountBalanceCents(state, a.id)) < accountReservedCents(state, a.id))
       throw new Error("Saldo conto insufficiente per i prelievi richiesti");
   for (const f of state.funds.filter((f) => !f.archived))
-    if (persistentFundBalanceCents(state, f.id) < 0) throw new Error("Saldo fondo insufficiente");
+    for (const group of ["operativo", "riserva"] as const)
+      if (persistentFundBalanceCents(state, f.id, group) < 0)
+        throw new Error("Saldo salvadanaio insufficiente nel gruppo scelto");
   const t = persistentAvailability(state, today);
   if (t.operatingFreeCents < 0 || t.reserveFreeCents < 0)
     throw new Error("Impegni senza copertura");
@@ -1486,7 +1536,9 @@ export function applyFinanceCommand(
       if (!previous) throw new Error("Salvadanaio non trovato");
       if (
         state.cardPurchases.some((p) => p.fundId === previous.id) ||
-        state.movements.some((m) => m.fundId === previous.id) ||
+        state.movements.some(
+          (m) => m.fundId === previous.id || m.fundTransfer?.fundId === previous.id,
+        ) ||
         state.fundEntries.some((e) => e.fundId === previous.id)
       )
         throw new Error("Il salvadanaio ha uno storico e non può essere riscritto");
@@ -1530,7 +1582,7 @@ export function applyFinanceCommand(
         throw new Error("Libera il denaro del salvadanaio prima di rimuoverlo");
       if (
         state.cardPurchases.some((p) => p.fundId === fund.id) ||
-        state.movements.some((m) => m.fundId === fund.id) ||
+        state.movements.some((m) => m.fundId === fund.id || m.fundTransfer?.fundId === fund.id) ||
         state.fundEntries.some((e) => e.fundId === fund.id) ||
         state.recurringRules.some((r) => !r.archived && r.fundId === fund.id) ||
         state.liabilities.some(
@@ -1871,7 +1923,7 @@ export function applyFinanceCommand(
         throw new Error(
           "Estratto conto già saldato: storna il saldo prima di aggiungere un acquisto di quel periodo",
         );
-      if (p.fundId && persistentFundBalanceCents(state, p.fundId) < p.amountCents)
+      if (p.fundId && persistentFundBalanceCents(state, p.fundId, "operativo") < p.amountCents)
         throw new Error("Saldo salvadanaio insufficiente");
       if (Boolean(p.recurringId) !== Boolean(p.occurrenceDate))
         throw new Error("Ricorrenza e scadenza devono essere indicate insieme");
@@ -1919,6 +1971,7 @@ export function applyFinanceCommand(
           date: p.date,
           amountCents: -p.amountCents,
           kind: "use",
+          role: "operativo",
         });
       assertCoverage(state, today);
       break;
@@ -1971,6 +2024,7 @@ export function applyFinanceCommand(
           movementId: p.id,
           date: today,
           amountCents: p.amountCents,
+          role: "operativo",
           kind: "reversal",
         });
       assertCoverage(state, today);
@@ -2052,6 +2106,64 @@ export function applyFinanceCommand(
       assertCoverage(state, today);
       break;
     }
+    case "transferAndAllocateFund": {
+      const source = checkReferences(state, op.accountId, null);
+      const destination = checkReferences(state, op.destinationId, null);
+      const fund = state.funds.find((f) => f.id === op.fundId && !f.archived);
+      if (!fund) throw new Error("Salvadanaio non trovato");
+      if (source.id === destination.id) throw new Error("Scegli due conti diversi");
+      assertFinancialId(state, op.movementId);
+      assertPaymentDate(state, today, today, [source.id, destination.id]);
+      if (op.alreadyAllocatedCents > op.amountCents)
+        throw new Error("La quota già accantonata supera il trasferimento");
+      if (op.alreadyAllocatedCents > persistentFundBalanceCents(state, fund.id, source.role))
+        throw new Error("Saldo già accantonato insufficiente nel gruppo di origine");
+      if (
+        BigInt(accountBalanceCents(state, source.id)) - accountReservedCents(state, source.id) <
+        BigInt(op.amountCents)
+      )
+        throw new Error("Saldo conto insufficiente");
+      state.movements.push({
+        id: op.movementId,
+        accountId: source.id,
+        destinationId: destination.id,
+        amountCents: op.amountCents,
+        date: today,
+        kind: "transfer",
+        description: `Trasferisci e accantona · ${fund.name}`,
+        fundId: null,
+        installmentId: null,
+        recurringId: null,
+        occurrenceDate: null,
+        fundTransfer: { fundId: fund.id, alreadyAllocatedCents: op.alreadyAllocatedCents },
+      });
+      if (source.role !== destination.role && op.alreadyAllocatedCents > 0)
+        state.fundEntries.push({
+          id: `${op.movementId}:fund:out`,
+          fundId: fund.id,
+          movementId: op.movementId,
+          date: today,
+          amountCents: -op.alreadyAllocatedCents,
+          kind: "release",
+          role: source.role,
+        });
+      const allocation =
+        source.role !== destination.role
+          ? op.amountCents
+          : op.amountCents - op.alreadyAllocatedCents;
+      if (allocation > 0)
+        state.fundEntries.push({
+          id: `${op.movementId}:fund:in`,
+          fundId: fund.id,
+          movementId: op.movementId,
+          date: today,
+          amountCents: allocation,
+          kind: "allocation",
+          role: destination.role,
+        });
+      assertCoverage(state, today);
+      break;
+    }
     case "recordMovement":
       recordMovement(state, op.movement, today);
       break;
@@ -2065,7 +2177,9 @@ export function applyFinanceCommand(
         throw new Error("Allocazione precedente alla creazione del salvadanaio");
       if (
         op.amountCents < 0 &&
-        BigInt(persistentFundBalanceCents(state, op.fundId)) + BigInt(op.amountCents) < 0n
+        BigInt(persistentFundBalanceCents(state, op.fundId, op.role ?? allocationFund.role)) +
+          BigInt(op.amountCents) <
+          0n
       )
         throw new Error("Saldo fondo insufficiente");
       state.fundEntries.push({
@@ -2075,6 +2189,7 @@ export function applyFinanceCommand(
         date: op.date,
         amountCents: op.amountCents,
         kind: op.amountCents > 0 ? "allocation" : "release",
+        role: op.role ?? allocationFund.role,
       });
       assertCoverage(state, today);
       break;
@@ -2170,15 +2285,22 @@ export function applyFinanceCommand(
         reason: op.reason,
         date: today,
       });
-      const use = state.fundEntries.find((e) => e.movementId === original.id && e.kind === "use");
-      if (use)
+      if (original.fundTransfer && op.replacement)
+        throw new Error(
+          "Storna il trasferimento e registrane uno nuovo da Trasferisci e accantona",
+        );
+      const entries = state.fundEntries.filter(
+        (e) => e.movementId === original.id && e.kind !== "reversal",
+      );
+      for (const [index, entry] of entries.entries())
         state.fundEntries.push({
-          id: `${command.id}:reversal`,
-          fundId: use.fundId,
+          id: `${command.id}:reversal:${index}`,
+          fundId: entry.fundId,
           movementId: original.id,
           date: today,
-          amountCents: -use.amountCents,
+          amountCents: -entry.amountCents,
           kind: "reversal",
+          ...(entry.role ? { role: entry.role } : {}),
         });
       if (op.replacement) recordMovement(state, op.replacement, today);
       assertCoverage(state, today);
